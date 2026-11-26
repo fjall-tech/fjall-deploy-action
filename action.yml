@@ -116,8 +116,9 @@ runs:
     # the token to the CLI alone. When the job grants
     # `id-token: write`, the runner also sets GitHub's OIDC request token in
     # each step, after its env:, so only a script can take that out: the
-    # install step and Summarise image builds do, and Check inputs, which
-    # starts nothing but mktemp, and Setup Node.js keep it.
+    # install step, Warn of the key's expiry and Summarise image builds do,
+    # and Check inputs, which starts nothing but mktemp, and Setup Node.js
+    # keep it.
     #
     # Every input is checked, and the fjall command composed from them, before
     # Node or the CLI is installed. The command reaches the Run Fjall step as
@@ -414,6 +415,13 @@ runs:
         printf '%s\0' "${ARGS[@]}" > "${ARGV_FILE}"
         echo "argv-file=${ARGV_FILE}" >> "${GITHUB_OUTPUT}"
         echo "keep-record=${KEEP_RECORD}" >> "${GITHUB_OUTPUT}"
+        # `fjall ci run` writes its key's runway into this directory, which
+        # Warn of the key's expiry reads and removes. A tier verb reads none.
+        NOTICE_DIR=""
+        if [ -z "${TIER_NOUN}" ]; then
+          NOTICE_DIR="$(mktemp -d "${RUNNER_TEMP}/fjall-key-runway.XXXXXX")"
+        fi
+        echo "notice-dir=${NOTICE_DIR}" >> "${GITHUB_OUTPUT}"
 
     # Pinned by commit: setup-node v4.4.0. The runner still hands a node
     # action its own runtime token, and the OIDC request token when the job
@@ -478,6 +486,7 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       env:
         argv_file: ${{ steps.inputs.outputs.argv-file }}
+        notice_dir: ${{ steps.inputs.outputs.notice-dir }}
       run: |
         # The calling step's env hands this step the deploy token, so every
         # process the script starts would hold it. It is taken out of the
@@ -512,8 +521,10 @@ runs:
         echo "::group::fjall ${args[*]}"
         echo "Running: fjall ${args[*]}"
 
+        # In place of any FJALL_CI_NOTICE_FILE the calling step exports, and
+        # empty on a tier target.
         set +e
-        run_cli "${args[@]}" 2>&1 | tee "${log_file}"
+        FJALL_CI_NOTICE_FILE="${notice_dir:+${notice_dir}/notice.json}" run_cli "${args[@]}" 2>&1 | tee "${log_file}"
         exit_code=${PIPESTATUS[0]}
         set -e
 
@@ -543,6 +554,46 @@ runs:
           echo "result=failure" >> "${GITHUB_OUTPUT}"
           exit "${exit_code}"
         fi
+
+    # Reads the notice Run Fjall's CLI wrote with ci-notice.mjs, the Buildkite
+    # plugin's reader byte for byte. Its answer is exit 0 with the warning the
+    # notice owes, raised here as a warning, or exit 20 for a notice that owes
+    # none. Anything else is no verdict, never a pass. It runs after a failed
+    # or `plan-pending` deploy too, needs no credential, and never changes the
+    # action's result.
+    - name: Warn of the key's expiry
+      if: ${{ !cancelled() }}
+      continue-on-error: true
+      shell: bash
+      env:
+        FJALL_API_KEY: ""
+        AWS_ACCESS_KEY_ID: ""
+        AWS_SECRET_ACCESS_KEY: ""
+        AWS_SESSION_TOKEN: ""
+        NOTICE_DIR: ${{ steps.inputs.outputs.notice-dir }}
+        STARTED: ${{ steps.run.outputs.started }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        unset FJALL_API_KEY AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL
+        [ -n "${NOTICE_DIR}" ] || exit 0
+        trap 'rm -rf -- "${NOTICE_DIR}"' EXIT
+        # Run Fjall writes started before the CLI runs, so it is empty only
+        # when the CLI never ran and owes no verdict.
+        [ -n "${STARTED}" ] || exit 0
+        if [ ! -f "${NOTICE_DIR}/notice.json" ]; then
+          echo "No verdict on the key's expiry, since the CLI wrote no notice, as one before 41.0.0 or a run that stops before the web app judges its key writes none."
+          exit 0
+        fi
+        notice_status=0
+        warning="$(node "${ACTION_PATH}/ci-notice.mjs" "${NOTICE_DIR}/notice.json")" || notice_status=$?
+        if [ "${notice_status}" -eq 20 ]; then
+          exit 0
+        elif [ "${notice_status}" -ne 0 ] || [ -z "${warning}" ]; then
+          echo "No verdict on the key's expiry, since ci-notice.mjs read no notice (exit ${notice_status})."
+        else
+          echo "::warning title=Fjall API key::${warning}"
+        fi
+        exit 0
 
     # Reads the `fjall` builder's history of this run's image builds and
     # writes one table, a row per image, to the step summary. It runs after a failed
