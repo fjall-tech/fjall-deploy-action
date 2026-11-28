@@ -76,6 +76,14 @@ inputs:
     description: "Ad-hoc build secret refs as newline-separated id=ID,ssm=PATH (or secretsManager=NAME | env=VAR) tokens, each passed via --build-secret (deploy and build)"
     required: false
     default: "-"
+  remediate:
+    description: "Deploy only. A consent to each destructive change a withheld deploy names, as newline-separated <name>=<verb> pairs copied from the --remediate flags of its rerun hint"
+    required: false
+    default: "-"
+  destruction-consent-digest:
+    description: "Deploy only, and required with remediate. The ticket digest: value the withheld deploy printed, so the consents apply only while its destructive changes are unchanged"
+    required: false
+    default: "-"
   force:
     description: "Deploy: deploy every stack, including those with no detected changes (CloudFormation leaves an unchanged stack as it is). Destroy: bypass the busy-stack guard and destroy while the target's stacks are mid-operation. App destroys skip destruction confirmation in CI regardless; a tier destroy still needs force to pass its non-interactive confirmation"
     required: false
@@ -149,6 +157,8 @@ runs:
         INPUT_APPROVAL_TOKEN: ${{ inputs.approval-token }}
         INPUT_BUILD_ARGS: ${{ inputs.build-args }}
         INPUT_BUILD_SECRETS: ${{ inputs.build-secrets }}
+        INPUT_REMEDIATE: ${{ inputs.remediate }}
+        INPUT_DESTRUCTION_CONSENT_DIGEST: ${{ inputs.destruction-consent-digest }}
         INPUT_FORCE: ${{ inputs.force }}
         INPUT_CLI_VERSION: ${{ inputs.cli-version }}
         INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
@@ -209,6 +219,8 @@ runs:
         require_value approval-token "${INPUT_APPROVAL_TOKEN}"
         require_value build-args "${INPUT_BUILD_ARGS}"
         require_value build-secrets "${INPUT_BUILD_SECRETS}"
+        require_value remediate "${INPUT_REMEDIATE}"
+        require_value destruction-consent-digest "${INPUT_DESTRUCTION_CONSENT_DIGEST}"
         require_value cli-version "${INPUT_CLI_VERSION}"
         require_value working-directory "${INPUT_WORKING_DIRECTORY}"
 
@@ -216,11 +228,23 @@ runs:
         # own, reads as left out from here on, and so does a caller's `-`.
         for name in INPUT_SERVICE INPUT_ENVIRONMENT INPUT_DEPLOY_TARGET \
           INPUT_REGION INPUT_IMAGE_TAG INPUT_APPROVAL_TOKEN \
-          INPUT_BUILD_ARGS INPUT_BUILD_SECRETS; do
+          INPUT_BUILD_ARGS INPUT_BUILD_SECRETS INPUT_REMEDIATE \
+          INPUT_DESTRUCTION_CONSENT_DIGEST; do
           if [ "${!name}" = "-" ]; then
             printf -v "${name}" '%s' ""
           fi
         done
+
+        # A Buildkite list item arrives trimmed, and a consent line here is
+        # refused by its position if it isn't.
+        line=0
+        while IFS= read -r consent; do
+          line=$((line + 1))
+          case "${consent}" in
+            [[:space:]]* | *[[:space:]])
+              refuse "'remediate' line ${line} begins or ends with a blank or a carriage return. ${NOT_REPEATED}" ;;
+          esac
+        done <<< "${INPUT_REMEDIATE}"
 
         # `-` means none only for an input with no value of its own. Of the
         # rest, cli-version would hand it to npm as a version and
@@ -252,6 +276,19 @@ runs:
         reject_leading_dash region "${INPUT_REGION}"
         reject_leading_dash image-tag "${INPUT_IMAGE_TAG}"
         reject_leading_dash approval-token "${INPUT_APPROVAL_TOKEN}"
+        reject_leading_dash destruction-consent-digest "${INPUT_DESTRUCTION_CONSENT_DIGEST}"
+
+        # Each non-empty line of a newline-separated input goes to the CLI
+        # after its flag, in order.
+        append_list_flags() {
+          local item
+          while IFS= read -r item; do
+            if [ -n "${item}" ]; then
+              reject_leading_dash "$1" "${item}"
+              ARGS+=("$2" "${item}")
+            fi
+          done <<< "$3"
+        }
 
         if [ -z "${INPUT_TARGET}" ]; then
           echo "Error: 'target' is required" >&2
@@ -283,8 +320,9 @@ runs:
         fi
 
         if [ -n "${TIER_NOUN}" ]; then
-          # Tier path. The tier leaves honour only --force, --verbose and
-          # (organisation) --no-cascade — every app/deploy-only/approval-gate
+          # Tier path. The tier leaves honour only --force, --verbose,
+          # (organisation) --no-cascade and, on deploy, the consent pair below
+          # the branch — every app/deploy-only/approval-gate
           # input is rejected here rather than silently dropped, so a
           # `plan: true` can never become an unpreviewed tier mutation.
           if [ "${INPUT_COMMAND}" != "deploy" ] && [ "${INPUT_COMMAND}" != "destroy" ]; then
@@ -306,8 +344,10 @@ runs:
           if [ -n "${INPUT_APPROVAL_TOKEN}" ]; then INCOMPATIBLE+=("approval-token"); fi
           if [ -n "${INPUT_BUILD_ARGS}" ]; then INCOMPATIBLE+=("build-args"); fi
           if [ -n "${INPUT_BUILD_SECRETS}" ]; then INCOMPATIBLE+=("build-secrets"); fi
+          if [ "${INPUT_COMMAND}" = "destroy" ] && [ -n "${INPUT_REMEDIATE}" ]; then INCOMPATIBLE+=("remediate"); fi
+          if [ "${INPUT_COMMAND}" = "destroy" ] && [ -n "${INPUT_DESTRUCTION_CONSENT_DIGEST}" ]; then INCOMPATIBLE+=("destruction-consent-digest"); fi
           if [ "${#INCOMPATIBLE[@]}" -gt 0 ]; then
-            echo "Error: these inputs are not valid with tier target '${INPUT_TARGET}': ${INCOMPATIBLE[*]}. Tier ${INPUT_COMMAND}s accept only force, verbose, and no-cascade (organisation only)." >&2
+            echo "Error: these inputs are not valid with tier target '${INPUT_TARGET}': ${INCOMPATIBLE[*]}. Tier deploys accept only force, verbose, remediate, destruction-consent-digest and no-cascade (organisation only), and tier destroys only force, verbose and no-cascade." >&2
             exit 1
           fi
 
@@ -384,23 +424,8 @@ runs:
             ARGS+=(--approval-token "${INPUT_APPROVAL_TOKEN}")
           fi
 
-          if [ -n "${INPUT_BUILD_ARGS}" ]; then
-            while IFS= read -r build_arg; do
-              if [ -n "${build_arg}" ]; then
-                reject_leading_dash build-args "${build_arg}"
-                ARGS+=(--build-arg "${build_arg}")
-              fi
-            done <<< "${INPUT_BUILD_ARGS}"
-          fi
-
-          if [ -n "${INPUT_BUILD_SECRETS}" ]; then
-            while IFS= read -r build_secret; do
-              if [ -n "${build_secret}" ]; then
-                reject_leading_dash build-secrets "${build_secret}"
-                ARGS+=(--build-secret "${build_secret}")
-              fi
-            done <<< "${INPUT_BUILD_SECRETS}"
-          fi
+          append_list_flags build-args --build-arg "${INPUT_BUILD_ARGS}"
+          append_list_flags build-secrets --build-secret "${INPUT_BUILD_SECRETS}"
 
           if [ "${INPUT_FORCE}" = "true" ]; then
             ARGS+=(--force)
@@ -409,6 +434,22 @@ runs:
           if [ "${INPUT_VERBOSE}" = "true" ]; then
             ARGS+=(--verbose)
           fi
+        fi
+
+        # A stopped deploy's consents and the digest binding them to its
+        # ticket, on an app or a tier target. The CLI judges both. `ci run`
+        # refuses them off deploy, and the tier path above refuses them on a
+        # destroy, whose leaf takes neither.
+        # A consent counts only beside the digest that binds it to its
+        # ticket, so a remediate list left in the workflow can't consent to a
+        # later change.
+        if [ -n "${INPUT_REMEDIATE}" ] && [ -z "${INPUT_DESTRUCTION_CONSENT_DIGEST}" ]; then
+          refuse "'remediate' needs 'destruction-consent-digest' beside it, set to the stopped deploy's ticket digest: value."
+        fi
+        append_list_flags remediate --remediate "${INPUT_REMEDIATE}"
+
+        if [ -n "${INPUT_DESTRUCTION_CONSENT_DIGEST}" ]; then
+          ARGS+=(--destruction-consent-digest "${INPUT_DESTRUCTION_CONSENT_DIGEST}")
         fi
 
         ARGV_FILE="$(mktemp "${RUNNER_TEMP}/fjall-deploy-argv.XXXXXX")"
@@ -487,6 +528,7 @@ runs:
       env:
         argv_file: ${{ steps.inputs.outputs.argv-file }}
         notice_dir: ${{ steps.inputs.outputs.notice-dir }}
+        command: ${{ inputs.command }}
       run: |
         # The calling step's env hands this step the deploy token, so every
         # process the script starts would hold it. It is taken out of the
@@ -551,6 +593,16 @@ runs:
           echo "result=plan-pending" >> "${GITHUB_OUTPUT}"
           exit 2
         else
+          # Exit 4 = the CLI stopped a deploy at its destruction consent,
+          # which only a deploy emits. The 4 is DESTRUCTION_WITHHELD_EXIT_CODE,
+          # and ciPluginParity check 8 reads this arm, so keep both input
+          # names on its message line.
+          # TODO 2026-11-28, owner: CI plugins — tracked in FJL-5188
+          # A limit, dated 28 November 2026: Node's own exit 4, a failed
+          # bootstrap, warns too.
+          if [ "${command}" = "deploy" ] && [ "${exit_code}" -eq 4 ]; then
+            echo "::warning title=Deploy stopped at consent::Fjall stopped the deploy at its destruction consent. The log says why, and what applied before the stop, if anything did. If it prints a rerun hint, run again with the remediate input listing each <name>=<verb> the hint names and destruction-consent-digest set to the ticket's ticket digest value. If it asks for a config change, make it in your own repository and commit it, since this job's checkout is discarded."
+          fi
           echo "result=failure" >> "${GITHUB_OUTPUT}"
           exit "${exit_code}"
         fi
