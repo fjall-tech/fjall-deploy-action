@@ -234,11 +234,22 @@ A plan and the approval gate cover a full or `infra-only` deploy. `mode: deploy-
 | `0`  | Success (for `plan`: no changes detected)                                                                                                                                                                                       |
 | `1`  | Error                                                                                                                                                                                                                           |
 | `2`  | Stopped without failing: a plan with changes pending approval, a plan refused at the approval gate, or a run cancelled before it completed, which can follow a partial change. `approval-token` is set only for pending changes |
-| `4`  | A deploy stopped at its destruction consent, most often to withhold a destructive change until it's consented                                                                                                                   |
+| `4`  | A deploy the CLI withheld, most often at its destruction consent until a destructive change is consented                                                                                                                        |
 
 The action propagates exit code 2, so a `plan` step with pending changes fails the job unless you set `continue-on-error: true` and branch on the `result` output.
 
-On a deploy, exit code 4 sets `result` to `withheld` from action v32, published with fjall 41.0.0, and to `failure` on v31. The action raises a warning naming the `remediate` and `destruction-consent-digest` inputs that consent. The log says why the deploy stopped, and what applied before the stop, if anything did. If it prints a rerun hint, run again with `remediate` listing each `<name>=<verb>` the hint names and `destruction-consent-digest` set to the ticket's `ticket digest:` value. If it asks for a config change, make it in your own repository and commit it, since the job's checkout is discarded. On a deploy, a Node that fails to start with its own exit 4 raises the same warning and sets the same `result`. A destroy that exits 4 sets `failure` on every major, with no warning.
+Exit code 4 means the CLI withheld the deploy, most often at its destruction consent until a destructive change is consented. The log says why the deploy stopped, and what applied before the stop, if anything did. A destroy that exits 4 sets `failure` on every major, with no warning.
+
+On v31 a deploy's exit code 4 sets `result` to `failure` and raises a warning naming the `remediate` and `destruction-consent-digest` inputs that consent. If the log prints a rerun hint, run again with `remediate` listing each `<name>=<verb>` the hint names and `destruction-consent-digest` set to the ticket's `ticket digest:` value. If it asks for a config change, make it in your own repository and commit it, since the job's checkout is discarded. A Node that fails to start with its own exit 4 raises the same warning and sets the same `result`.
+
+On every run and every major, v31 included, the action hands the CLI `FJALL_CI_WITHHELD_FILE` in place of any the calling step exports. It names a file in a directory the action makes for each run and removes after it. CLI 41.0.0 or later writes a record there when it withholds a deploy, saying why. Action v32, published with fjall 41.0.0, reads it. Beside that record v32 sets `result` to `withheld` and raises the warning the record calls for.
+
+- A destruction stop whose rerun hint names consents asks you to run again with `remediate` and `destruction-consent-digest`, as above.
+- A destruction stop the CLI can't carry out yet names neither input.
+- A stop at a pin remediation applied nothing. If the log asks for a config change, make it in your own repository and commit it.
+- An exit code 4 no handler named points at the log.
+
+A deploy's exit code 4 with no record, from a Node that fails to start or a CLI before 41.0.0, sets `failure` on v32 and raises no warning, and the log says why.
 
 A cancelled run that ended on a failure the cancel didn't cause, such as a call AWS refused or a database a destroy left, sets `result` to `failure` and exits 1.
 
@@ -594,11 +605,12 @@ Upgrade majors deliberately. A new action major either defaults to a new CLI maj
 
 ### v32.0.0
 
-v32 is published with fjall 41.0.0, and installs CLI 41 by default. A workflow pinned to `@v31` keeps the old behaviour until its owner moves the pin. A workflow on `@main` moves to v32 when v32 is published. Every v31 release keeps v31's behaviour, including any published after this entry was written.
+v32 is published with fjall 41.0.0, and installs CLI 41 by default. A workflow pinned to `@v31` keeps v31's results and warnings until its owner moves the pin. A workflow on `@main` moves to v32 when v32 is published. Every v31 release keeps those results and warnings, including any published after this entry was written.
 
-- **A withheld deploy's result:** a deploy the CLI stops at its destruction consent, exit code 4, now sets the `result` output to `withheld`, where v31 sets `failure`. A workflow that branches on `failure` to catch a deploy that didn't succeed should branch on `withheld` as well. A destroy that exits 4 still sets `failure`.
+- **A withheld deploy's result:** a deploy the CLI withholds, exit code 4, now sets the `result` output to `withheld`, where v31 sets `failure`. It does so only beside the withheld record that CLI 41.0.0 or later writes. A workflow that branches on `failure` to catch a deploy that didn't succeed should branch on `withheld` as well. A destroy that exits 4 still sets `failure`.
+- **A withheld deploy's warning:** the warning now follows the CLI's withheld record, and only a destruction stop whose rerun hint names consents names `remediate` and `destruction-consent-digest`. That hint needs CLI 41.0.0 or later. A deploy's exit code 4 with no record, from a Node that fails to start or a CLI before 41.0.0, sets `failure` and raises no warning, where v31 raises its consent warning on every deploy exit code 4. So a workflow that moves to v32 but pins a CLI before 41.0.0 gets neither the `withheld` result nor the warning.
 
-Rollback: the workflow's owner pins the previous major, `v31`, which sets `failure` for exit code 4.
+Rollback: the workflow's owner pins the previous major, `v31`, which sets `failure` and raises its consent warning for every deploy exit code 4.
 
 ### v30.0.0
 

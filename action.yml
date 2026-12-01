@@ -563,6 +563,13 @@ runs:
         done < "${argv_file}"
         rm -f "${argv_file}"
 
+        # Each temporary path this step makes is removed on exit, a set -e
+        # abort included. Each starts empty, so an exit before it is made
+        # removes nothing.
+        log_file=""
+        withheld_dir=""
+        trap 'rm -rf -- ${log_file:+"${log_file}"} ${withheld_dir:+"${withheld_dir}"}' EXIT
+
         # Run with timing; tee output so the approval token can be captured
         log_file="$(mktemp)"
         start=$(date +%s)
@@ -572,10 +579,23 @@ runs:
         echo "::group::fjall ${args[*]}"
         echo "Running: fjall ${args[*]}"
 
-        # In place of any FJALL_CI_NOTICE_FILE the calling step exports, and
-        # empty on a tier target.
+        # The CLI writes its withheld record here when it exits 4 itself,
+        # which tells its own withheld deploy from Node's exit 4, a failed
+        # start, which writes none. The directory is new on every run, a
+        # tier's included, so no record an earlier run left can be read as
+        # this one's.
+        withheld_file=""
+        withheld_unmade=""
+        if withheld_dir="$(mktemp -d "${RUNNER_TEMP}/fjall-withheld.XXXXXX")" && [ -n "${withheld_dir}" ]; then
+          withheld_file="${withheld_dir}/withheld"
+        else
+          withheld_unmade="The withheld record's temporary directory could not be made."
+        fi
+
+        # In place of any FJALL_CI_NOTICE_FILE or FJALL_CI_WITHHELD_FILE the
+        # calling step exports, and the notice's empty on a tier target.
         set +e
-        FJALL_CI_NOTICE_FILE="${notice_dir:+${notice_dir}/notice.json}" run_cli "${args[@]}" 2>&1 | tee "${log_file}"
+        FJALL_CI_NOTICE_FILE="${notice_dir:+${notice_dir}/notice.json}" FJALL_CI_WITHHELD_FILE="${withheld_file}" run_cli "${args[@]}" 2>&1 | tee "${log_file}"
         exit_code=${PIPESTATUS[0]}
         set -e
 
@@ -602,23 +622,52 @@ runs:
           echo "result=plan-pending" >> "${GITHUB_OUTPUT}"
           exit 2
         else
-          # Exit 4 = the CLI stopped a deploy at its destruction consent,
-          # which only a deploy emits. The 4 is DESTRUCTION_WITHHELD_EXIT_CODE,
-          # and ciPluginParity check 8 reads this arm, so keep both input
-          # names on its message line.
-          # A limit, dated 28 November 2026: Node's own exit 4, a failed
-          # bootstrap, warns too, and from v32 sets `withheld`.
-          # TODO 2026-12-01, owner: CI plugins — tracked in FJL-5780
-          if [ "${command}" = "deploy" ] && [ "${exit_code}" -eq 4 ]; then
+          # The CLI's withheld record, read only for a deploy's exit 4. A
+          # line that doesn't match leaves withheld_kind empty, as no record
+          # does, and so does a link or anything but a regular file, which
+          # the CLI's settle never writes. ciPluginParity check 8 holds this
+          # pattern to the CLI's WITHHELD_RECORD_PREFIX and
+          # WITHHELD_RECORD_KINDS, and each kind to its warning below.
+          withheld_pattern='^fjall-withheld v1 (destruction-pending rerun|destruction-pending no-rerun|pin-pending no-rerun|unnamed no-rerun)$'
+          withheld_kind=""
+          if [ "${command}" = "deploy" ] && [ "${exit_code}" -eq 4 ] && [ -f "${withheld_file}" ] && [ ! -L "${withheld_file}" ]; then
+            withheld_line=""
+            IFS= read -r withheld_line < "${withheld_file}" || true
+            if [[ "${withheld_line}" =~ ${withheld_pattern} ]]; then
+              withheld_kind="${BASH_REMATCH[1]}"
+            fi
+          fi
+          # Exit 4 is DESTRUCTION_WITHHELD_EXIT_CODE, the CLI's withheld exit,
+          # and Node's own exit on a failed start too. ciPluginParity check 8
+          # reads both arms, so keep both input names on each consent line.
+          # Below action v32 the action keeps v31's warning on every deploy
+          # exit 4, as that major always has. From v32 the CLI's record
+          # chooses the warning.
+          if [ "${fjall_plugin_major}" -lt 32 ] && [ "${command}" = "deploy" ] && [ "${exit_code}" -eq 4 ]; then
             echo "::warning title=Deploy stopped at consent::Fjall stopped the deploy at its destruction consent. The log says why, and what applied before the stop, if anything did. If it prints a rerun hint, run again with the remediate input listing each <name>=<verb> the hint names and destruction-consent-digest set to the ticket's ticket digest value. If it asks for a config change, make it in your own repository and commit it, since this job's checkout is discarded."
+          elif [ "${fjall_plugin_major}" -ge 32 ] && [ -n "${withheld_kind}" ]; then
+            case "${withheld_kind}" in
+              "destruction-pending rerun")
+                echo "::warning title=Deploy stopped at consent::Fjall stopped the deploy at its destruction consent. The log says why, and what applied before the stop, if anything did. Run again with the remediate input listing each <name>=<verb> its rerun hint names and destruction-consent-digest set to the ticket's ticket digest value." ;;
+              "destruction-pending no-rerun")
+                echo "::warning title=Deploy stopped at consent::Fjall stopped the deploy at its destruction consent. The consent was given, but this CLI can't carry it out yet, so it prints no rerun hint. The log says why, and what applied before the stop, if anything did." ;;
+              "pin-pending no-rerun")
+                echo "::warning title=Deploy stopped at a pin::Fjall stopped the deploy at its pin remediation, and applied nothing. The log says why and what to do next. If it asks for a config change, make it in your own repository and commit it, since this job's checkout is discarded." ;;
+              "unnamed no-rerun")
+                echo "::warning title=Deploy withheld::Fjall stopped the deploy with its withheld exit. The log says why." ;;
+            esac
           fi
           # A withheld deploy sets `withheld` from action v32, the contract
-          # change that major makes. Below it the action keeps v31's word,
-          # `failure`.
+          # change that major makes, and only beside the CLI's record. Below
+          # it the action keeps v31's word, `failure`.
           result="failure"
           if [ "${command}" = "deploy" ] && [ "${exit_code}" -eq 4 ] && [ "${fjall_plugin_major}" -ge 32 ]; then
-            # TODO 2026-12-01, owner: CI plugins — tracked in FJL-5773
-            result="withheld"
+            if [ -n "${withheld_kind}" ]; then
+              # TODO 2026-12-01, owner: CI plugins — tracked in FJL-5773
+              result="withheld"
+            else
+              echo "This deploy's exit 4 came with no withheld record this action reads, so it sets failure and raises no consent warning. ${withheld_unmade:-Node writes none when it fails to start with its own exit 4, and nor does a CLI before 41.0.0.}"
+            fi
           fi
           echo "result=${result}" >> "${GITHUB_OUTPUT}"
           exit "${exit_code}"
