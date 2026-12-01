@@ -103,7 +103,7 @@ inputs:
 
 outputs:
   result:
-    description: "Command result: success, plan-pending (exit code 2: the run stopped without failing, with changes pending approval, refused at the approval gate, or cancelled before it completed, which can follow a partial change; approval-token is set only for pending changes), or failure, which a cancelled run that ended on a failure the cancel didn't cause, such as a call AWS refused, also reports"
+    description: "Command result: success, plan-pending (exit code 2: the run stopped without failing, with changes pending approval, refused at the approval gate, or cancelled before it completed, which can follow a partial change; approval-token is set only for pending changes), withheld (exit code 4 from v32, a deploy stopped at its destruction consent, which v31 reports as failure), or failure, which a cancelled run that ended on a failure the cancel didn't cause, such as a call AWS refused, also reports"
     value: ${{ steps.run.outputs.result }}
   duration:
     description: "Command duration in seconds"
@@ -545,6 +545,15 @@ runs:
           fi
         }
 
+        # The action major this copy of the step ships on. Every fjall main
+        # push that changes the action republishes it on the current major's
+        # line, so a change to the action's contract tests this rather than
+        # landing at the mint that moves the major.
+        # scripts/sync-ci-plugin-major.mjs stamps it with the major, and the
+        # ci-plugin parity test ties it to the scaffold's
+        # FJALL_DEPLOY_PLUGIN_MAJOR.
+        fjall_plugin_major="31"
+
         # The step's own variables have lower-case names, where a caller's
         # are upper-case by convention, so each upper-case variable the
         # calling step exports reaches the CLI as the caller set it.
@@ -597,13 +606,21 @@ runs:
           # which only a deploy emits. The 4 is DESTRUCTION_WITHHELD_EXIT_CODE,
           # and ciPluginParity check 8 reads this arm, so keep both input
           # names on its message line.
-          # TODO 2026-11-28, owner: CI plugins — tracked in FJL-5188
           # A limit, dated 28 November 2026: Node's own exit 4, a failed
-          # bootstrap, warns too.
+          # bootstrap, warns too, and from v32 sets `withheld`.
+          # TODO 2026-12-01, owner: CI plugins — tracked in FJL-5780
           if [ "${command}" = "deploy" ] && [ "${exit_code}" -eq 4 ]; then
             echo "::warning title=Deploy stopped at consent::Fjall stopped the deploy at its destruction consent. The log says why, and what applied before the stop, if anything did. If it prints a rerun hint, run again with the remediate input listing each <name>=<verb> the hint names and destruction-consent-digest set to the ticket's ticket digest value. If it asks for a config change, make it in your own repository and commit it, since this job's checkout is discarded."
           fi
-          echo "result=failure" >> "${GITHUB_OUTPUT}"
+          # A withheld deploy sets `withheld` from action v32, the contract
+          # change that major makes. Below it the action keeps v31's word,
+          # `failure`.
+          result="failure"
+          if [ "${command}" = "deploy" ] && [ "${exit_code}" -eq 4 ] && [ "${fjall_plugin_major}" -ge 32 ]; then
+            # TODO 2026-12-01, owner: CI plugins — tracked in FJL-5773
+            result="withheld"
+          fi
+          echo "result=${result}" >> "${GITHUB_OUTPUT}"
           exit "${exit_code}"
         fi
 

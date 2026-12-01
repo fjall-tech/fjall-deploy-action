@@ -222,7 +222,7 @@ A plan and the approval gate cover a full or `infra-only` deploy. `mode: deploy-
 
 | Output              | Description                                                                                                                  |
 | ------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `result`            | `success`, `plan-pending` (exit code 2 — see below), or `failure`                                                            |
+| `result`            | `success`, `plan-pending` (exit code 2 — see below), `withheld` (exit code 4 on a deploy, from v32), or `failure`            |
 | `duration`          | Command duration in seconds                                                                                                  |
 | `approval-token`    | Token emitted by a `plan` run with pending changes; feed back via the `approval-token` input                                 |
 | `build-record-path` | Path of the `.dockerbuild` record a run with `build-record: true` kept, for a later step to upload. Empty when none was kept |
@@ -238,7 +238,7 @@ A plan and the approval gate cover a full or `infra-only` deploy. `mode: deploy-
 
 The action propagates exit code 2, so a `plan` step with pending changes fails the job unless you set `continue-on-error: true` and branch on the `result` output.
 
-Exit code 4 sets `result` to `failure`, and action v32 sets `withheld` in its place. The action raises a warning naming the `remediate` and `destruction-consent-digest` inputs that consent. The log says why the deploy stopped, and what applied before the stop, if anything did. If it prints a rerun hint, run again with `remediate` listing each `<name>=<verb>` the hint names and `destruction-consent-digest` set to the ticket's `ticket digest:` value. If it asks for a config change, make it in your own repository and commit it, since the job's checkout is discarded. On a deploy, a Node that fails to start with its own exit 4 raises the same warning.
+On a deploy, exit code 4 sets `result` to `withheld` from action v32, published with fjall 41.0.0, and to `failure` on v31. The action raises a warning naming the `remediate` and `destruction-consent-digest` inputs that consent. The log says why the deploy stopped, and what applied before the stop, if anything did. If it prints a rerun hint, run again with `remediate` listing each `<name>=<verb>` the hint names and `destruction-consent-digest` set to the ticket's `ticket digest:` value. If it asks for a config change, make it in your own repository and commit it, since the job's checkout is discarded. On a deploy, a Node that fails to start with its own exit 4 raises the same warning and sets the same `result`. A destroy that exits 4 sets `failure` on every major, with no warning.
 
 A cancelled run that ended on a failure the cancel didn't cause, such as a call AWS refused or a database a destroy left, sets `result` to `failure` and exits 1.
 
@@ -591,6 +591,14 @@ Two pins interact, and they move together:
 Upgrade majors deliberately. A new action major either defaults to a new CLI major, or changes the action's own contract on the same CLI major, as v30 did: read its entry under [Breaking changes](#breaking-changes) before moving the ref, and when the CLI major changes, move any explicit `cli-version` pin in the same change.
 
 ## Breaking changes
+
+### v32.0.0
+
+v32 is published with fjall 41.0.0, and installs CLI 41 by default. A workflow pinned to `@v31` keeps the old behaviour until its owner moves the pin. A workflow on `@main` moves to v32 when v32 is published. Every v31 release keeps v31's behaviour, including any published after this entry was written.
+
+- **A withheld deploy's result:** a deploy the CLI stops at its destruction consent, exit code 4, now sets the `result` output to `withheld`, where v31 sets `failure`. A workflow that branches on `failure` to catch a deploy that didn't succeed should branch on `withheld` as well. A destroy that exits 4 still sets `failure`.
+
+Rollback: the workflow's owner pins the previous major, `v31`, which sets `failure` for exit code 4.
 
 ### v30.0.0
 
