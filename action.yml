@@ -91,7 +91,7 @@ inputs:
   cli-version:
     description: "Pin the published fjall CLI version, `latest`, or `auto` (derive the engine major from the app's pinned @fjall/components-infrastructure, so the engine never skews across a major from the constructs it synthesises). Default: the plugin's compatible CLI major"
     required: false
-    default: "40"
+    default: "41"
   working-directory:
     description: "Folder that holds the project's fjall/ folder, relative to the repository's checkout. fjall runs there"
     required: false
@@ -552,7 +552,7 @@ runs:
         # scripts/sync-ci-plugin-major.mjs stamps it with the major, and the
         # ci-plugin parity test ties it to the scaffold's
         # FJALL_DEPLOY_PLUGIN_MAJOR.
-        fjall_plugin_major="31"
+        fjall_plugin_major="32"
 
         # The step's own variables have lower-case names, where a caller's
         # are upper-case by convention, so each upper-case variable the
