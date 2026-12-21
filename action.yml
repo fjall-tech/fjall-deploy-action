@@ -88,6 +88,10 @@ inputs:
     description: "Deploy: deploy every stack, including those with no detected changes (CloudFormation leaves an unchanged stack as it is). Destroy: bypass the busy-stack guard and destroy while the target's stacks are mid-operation. App destroys skip destruction confirmation in CI regardless; a tier destroy still needs force to pass its non-interactive confirmation"
     required: false
     default: "false"
+  force-untracked:
+    description: "From fjall 42, deploy only, and never with a tier target. Deploy even when fjall.io can't record the release, and exit 0, with the job's log saying the deploy went ahead untracked. Without it, an untracked deploy of an app that builds a container image stops before its build, and any other untracked deploy exits 5. It passes only a tracked deploy policy fjall.io confirms is optional, never an organisation that requires tracked deploys"
+    required: false
+    default: "false"
   cli-version:
     description: "Pin the published fjall CLI version, `latest`, or `auto` (derive the engine major from the app's pinned @fjall/components-infrastructure, so the engine never skews across a major from the constructs it synthesises). Default: the plugin's compatible CLI major"
     required: false
@@ -103,7 +107,7 @@ inputs:
 
 outputs:
   result:
-    description: "Command result: success, plan-pending (exit code 2: the run stopped without failing, with changes pending approval, refused at the approval gate, or cancelled before it completed, which can follow a partial change; approval-token is set only for pending changes), withheld (exit code 4 from v32, a deploy stopped at its destruction consent, which v31 reports as failure), or failure, which a cancelled run that ended on a failure the cancel didn't cause, such as a call AWS refused, also reports"
+    description: "Command result: success, plan-pending (exit code 2: the run stopped without failing, with changes pending approval, refused at the approval gate, or cancelled before it completed, which can follow a partial change; approval-token is set only for pending changes), withheld (exit code 4 from v32, a deploy stopped at its destruction consent, which v31 reports as failure), untracked (exit code 5 from fjall 42, a deploy that went ahead but that fjall.io recorded no release for, which still fails the step), or failure, which a cancelled run that ended on a failure the cancel didn't cause, such as a call AWS refused, also reports"
     value: ${{ steps.run.outputs.result }}
   duration:
     description: "Command duration in seconds"
@@ -160,6 +164,7 @@ runs:
         INPUT_REMEDIATE: ${{ inputs.remediate }}
         INPUT_DESTRUCTION_CONSENT_DIGEST: ${{ inputs.destruction-consent-digest }}
         INPUT_FORCE: ${{ inputs.force }}
+        INPUT_FORCE_UNTRACKED: ${{ inputs.force-untracked }}
         INPUT_CLI_VERSION: ${{ inputs.cli-version }}
         INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         INPUT_BUILD_RECORD: ${{ inputs.build-record }}
@@ -193,6 +198,7 @@ runs:
         require_boolean require-approval "${INPUT_REQUIRE_APPROVAL}"
         require_boolean auto-approve "${INPUT_AUTO_APPROVE}"
         require_boolean force "${INPUT_FORCE}"
+        require_boolean force-untracked "${INPUT_FORCE_UNTRACKED}"
         require_boolean build-record "${INPUT_BUILD_RECORD}"
 
         # A string input given an empty value is refused too, and for the
@@ -346,6 +352,7 @@ runs:
           if [ -n "${INPUT_BUILD_SECRETS}" ]; then INCOMPATIBLE+=("build-secrets"); fi
           if [ "${INPUT_COMMAND}" = "destroy" ] && [ -n "${INPUT_REMEDIATE}" ]; then INCOMPATIBLE+=("remediate"); fi
           if [ "${INPUT_COMMAND}" = "destroy" ] && [ -n "${INPUT_DESTRUCTION_CONSENT_DIGEST}" ]; then INCOMPATIBLE+=("destruction-consent-digest"); fi
+          if [ "${INPUT_FORCE_UNTRACKED}" = "true" ]; then INCOMPATIBLE+=("force-untracked"); fi
           if [ "${#INCOMPATIBLE[@]}" -gt 0 ]; then
             echo "Error: these inputs are not valid with tier target '${INPUT_TARGET}': ${INCOMPATIBLE[*]}. Tier deploys accept only force, verbose, remediate, destruction-consent-digest and no-cascade (organisation only), and tier destroys only force, verbose and no-cascade." >&2
             exit 1
@@ -429,6 +436,10 @@ runs:
 
           if [ "${INPUT_FORCE}" = "true" ]; then
             ARGS+=(--force)
+          fi
+
+          if [ "${INPUT_FORCE_UNTRACKED}" = "true" ]; then
+            ARGS+=(--force-untracked)
           fi
 
           if [ "${INPUT_VERBOSE}" = "true" ]; then
@@ -621,6 +632,12 @@ runs:
         elif [ "${exit_code}" -eq 2 ]; then
           echo "result=plan-pending" >> "${GITHUB_OUTPUT}"
           exit 2
+        # Exit 5 is DEPLOYED_UNTRACKED_EXIT_CODE: the deploy went ahead, but
+        # fjall.io recorded no release for it. It still fails the step.
+        # ciPluginParity check 10 holds this arm to the CLI's constant.
+        elif [ "${command}" = "deploy" ] && [ "${exit_code}" -eq 5 ]; then
+          echo "result=untracked" >> "${GITHUB_OUTPUT}"
+          exit 5
         else
           # The CLI's withheld record, read only for a deploy's exit 4. A
           # line that doesn't match leaves withheld_kind empty, as no record
