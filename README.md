@@ -194,12 +194,13 @@ example) fails when they expire.
 | `require-approval`           | no       | `false`  | deploy             | Engage the approval gate: refuse to mutate unless approved via `auto-approve` or `approval-token`; not with `mode: deploy-only` or `image-tag`, which change no template                                                                                                                                                                                                                                                                                                                                                               |
 | `auto-approve`               | no       | `false`  | deploy             | Approve the computed plan without prompting (use with `require-approval`)                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `approval-token`             | no       | `-`      | deploy             | Resume an approved plan from a prior `plan` run (digest re-verified before applying); not with `mode: deploy-only` or `image-tag`, which change no template                                                                                                                                                                                                                                                                                                                                                                            |
-| `build-args`                 | no       | `-`      | deploy, build      | Newline-separated `KEY=VALUE` pairs, each passed via `--build-arg`                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
-| `build-secrets`              | no       | `-`      | deploy, build      | Newline-separated `id=ID,ssm=PATH` (or `secretsManager=NAME` \| `env=VAR`) tokens (`--build-secret`)                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| `build-args`                 | no       | `-`      | deploy, build      | Newline-separated `KEY=VALUE` pairs, each passed via `--build-arg`. Never put a secret here. The job log shows what you write, as [What the job log shows](#what-the-job-log-shows) says                                                                                                                                                                                                                                                                                                                                               |
+| `build-secrets`              | no       | `-`      | deploy, build      | Newline-separated `id=ID,ssm=PATH` (or `secretsManager=NAME` \| `env=VAR`) tokens (`--build-secret`). Name where the secret is kept, never its value. The job log shows what you write                                                                                                                                                                                                                                                                                                                                                 |
 | `remediate`                  | no       | `-`      | deploy             | A consent to each destructive change a withheld deploy names, as newline-separated `<name>=<verb>` pairs copied from the `--remediate` flags of its rerun hint. See [Exit Codes](#exit-codes)                                                                                                                                                                                                                                                                                                                                          |
 | `destruction-consent-digest` | no       | `-`      | deploy             | Required with `remediate`. The `ticket digest:` value the withheld deploy printed, so the consents apply only while its destructive changes are unchanged                                                                                                                                                                                                                                                                                                                                                                              |
 | `force`                      | no       | `false`  | deploy, destroy    | Deploy: deploy every stack, including those with no detected changes (CloudFormation leaves an unchanged stack as it is). Destroy: bypass the busy-stack guard and destroy while the target's stacks are mid-operation. App destroys skip destruction confirmation in CI regardless; a tier destroy still needs force to pass its non-interactive confirmation                                                                                                                                                                         |
 | `force-untracked`            | no       | `false`  | deploy             | From fjall 42, and never with a tier target. Deploy even when fjall.io can't record the release, and exit 0. The job's log still says the deploy went ahead untracked, as it starts and again at its end, so `fjall rollback` can't return to it. Without it, an untracked deploy of an app that builds a container image stops before its build, and any other untracked deploy exits 5 and fails the step. It passes only a tracked deploy policy fjall.io confirms is optional, never an organisation that requires tracked deploys |
+| `if-exists`                  | no       | `false`  | destroy            | From fjall 44.1, and never with a tier target. Say that the application may already be gone, as in a clean up job. A destroy that finds nothing then gives no warning, unless the application is in another Region your organisation uses or one of those Regions couldn't be read. From fjall 45, a destroy that finds nothing fails without it                                                                                                                                                                                       |
 | `cli-version`                | no       | `44`     | —                  | Pin the published `fjall` CLI version. Defaults to this action's compatible major (floats across `44`.x, never crossing into the next major); `auto` derives the major from the app's pinned `@fjall/components-infrastructure`; `latest` installs the release npm's `latest` tag names                                                                                                                                                                                                                                                |
 | `working-directory`          | no       | `.`      | —                  | Folder that holds the project's `fjall/` folder, relative to the repository's checkout. `fjall` runs there                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `build-record`               | no       | `true`   | deploy, build      | Keep BuildKit's record of the run's image builds for a later step to upload. It holds every build arg value, each Dockerfile's whole source and each build step's log, unmasked, so read [Keeping the build record](#keeping-the-build-record) before you upload it. Needs buildx 0.23.0 or later. A destroy and a tier target keep no record                                                                                                                                                                                          |
@@ -221,6 +222,12 @@ An input of any kind given an empty value stops the action the same way. The act
 The same ending closes a conditional value: `${{ <condition> && '<value>' || '-' }}`.
 
 A plan and the approval gate cover a full or `infra-only` deploy. `mode: deploy-only` and `image-tag` change no template, so they have no plan, and a run of either with `plan`, `require-approval` or `approval-token` is refused before anything is deployed. Through CLI 39.0.8 such a run went ahead without either.
+
+### What the job log shows
+
+GitHub prints the inputs you give a step in the job log before the action starts, and the action can't stop it. GitHub hides only a value it knows as a secret, such as one you pass as `${{ secrets.NAME }}`. So write nothing in `build-args` or `build-secrets` that a reader of the log shouldn't see. Give a build its secrets with `build-secrets`, which names where each one is kept.
+
+The `fjall` command the action prints shows a build arg's name and no value, or only its place in the list when its value is empty or it has no plain name. It shows no `build-secrets` line and no approval token. An approval token that you pass to a later step shows in that step's inputs. It works only for the plan it came from, and for 15 minutes.
 
 ## Outputs
 
@@ -334,15 +341,19 @@ Keep `cancel-in-progress: false`: cancelling a deploy mid-run can interrupt an i
 
 One action runs every kind of deploy, and its inputs choose which. Each row links to a worked example.
 
-| Deploy                                                   | Inputs                                               | What it does                                                                                                                               | On a fresh runner                                                                                                                                                |
-| -------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [Full](#full-deploy-default)                             | Leave `mode` out, or `mode: full`                    | Deploys the app's stacks, and builds and rolls the checkout's images                                                                       | Runs                                                                                                                                                             |
-| [Infrastructure only](#infrastructure-only)              | `mode: infra-only`                                   | Deploys the app's stacks, and builds and rolls the checkout's images only when the Compute stack deploys                                   | Runs, unless a static site or OpenNext app has no built output                                                                                                   |
-| [Code only](#code-only)                                  | `mode: deploy-only`                                  | Builds and rolls what the assembly in `fjall/<app>/cdk.out` declares, with no template change                                              | From fjall 43, runs when nothing but code has changed since the last full deploy. Through fjall 42, refused, unless a step earlier in the job wrote the assembly |
-| [An image already built](#roll-back-to-a-previous-image) | `image-tag`                                          | Rolls the app's services and container image functions to images already in the app's ECR repository, with no build and no template change | Runs, unless the roll reaches a container image function, which needs the assembly                                                                               |
-| [One service](#deploy-specific-service)                  | `service`, beside `image-tag` or `mode: deploy-only` | Narrows an `image-tag` roll or a code only deploy to that service                                                                          | As the row it narrows                                                                                                                                            |
+| Deploy                                                   | Inputs                                               | What it does                                                                                                                               | On a fresh runner                                                                                                                                                                       |
+| -------------------------------------------------------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Full](#full-deploy-default)                             | Leave `mode` out, or `mode: full`                    | Deploys the app's stacks, and builds and rolls the checkout's images                                                                       | Runs                                                                                                                                                                                    |
+| [Infrastructure only](#infrastructure-only)              | `mode: infra-only`                                   | Deploys the app's stacks, and builds and rolls the checkout's images only when the Compute stack deploys                                   | Runs, unless a static site or OpenNext app has no built output                                                                                                                          |
+| [Code only](#code-only)                                  | `mode: deploy-only`                                  | Builds and rolls what the assembly in `fjall/<app>/cdk.out` declares, with no template change                                              | From fjall 43, runs when nothing but code has changed since the last full or infrastructure only deploy. Through fjall 42, refused, unless a step earlier in the job wrote the assembly |
+| [An image already built](#roll-back-to-a-previous-image) | `image-tag`                                          | Rolls the app's services and container image functions to images already in the app's ECR repository, with no build and no template change | Runs, unless the roll reaches a container image function, which needs the assembly                                                                                                      |
+| [One service](#deploy-specific-service)                  | `service`, beside `image-tag` or `mode: deploy-only` | Narrows an `image-tag` roll or a code only deploy to that service                                                                          | As the row it narrows                                                                                                                                                                   |
 
 Leave `mode` out when you set `image-tag`. The roll takes precedence over any `mode`, so `mode: infra-only` beside it deploys no infrastructure.
+
+### Database Migrations
+
+**If anything since the app's last successful full deploy to the same account and region adds or edits a database migration, run a full deploy.** That includes an earlier commit whose deploy failed or never ran, because an image holds every commit before it. A full deploy to staging doesn't count for production. A code only deploy or an `image-tag` roll can put the new code live without running the migration.
 
 ### Full Deploy (default)
 
@@ -361,6 +372,8 @@ Deploys infrastructure and application code:
 
 Deploys the stacks that changed, or every stack with `force`, and builds and rolls the checkout's images only when the Compute stack is among them. It never runs a static site's or OpenNext build command. Where the checkout holds no built output, as on a fresh runner, it refuses such an app, so deploy that app in full.
 
+**To release the code as well, use one [full deploy](#full-deploy-default) in place of this.** If you do run this one, make the app's next deploy to that account and region a full one. A code only deploy or an `image-tag` roll after it can put new code live without its database migration, even when the migration came in an earlier commit.
+
 ```yaml
 - uses: fjall-tech/fjall-deploy-action@v35
   with:
@@ -373,7 +386,7 @@ Deploys the stacks that changed, or every stack with `force`, and builds and rol
 
 ### Code Only
 
-Builds the app's images and rolls its services and container image functions to them. It changes no template and runs no database migration.
+Builds the app's images and rolls its services and container image functions to them. It changes no template and runs no database migration, so **check first that you don't [need a full deploy](#database-migrations).**
 
 ```yaml
 - uses: fjall-tech/fjall-deploy-action@v35
@@ -390,15 +403,15 @@ It rolls what the assembly in `fjall/<app>/cdk.out` declares. A fresh runner has
 - **A stack differs, or Fjall can't read it.** Run a full deploy.
 - **A service may bring a database migration.** That is a service with a deploy hook, with a container built from the app that another container waits for, or with a task definition Fjall can't read, such as one with a condition in it. Run a full deploy, which runs the migration. Fjall can tell there is no new one, and goes ahead, when it can read the task definitions of the service and its migration, the service connects to 1 relational database, 1 ClickHouse database or 1 of each, each declares `migrations:` with no `versionResolver`, the service doesn't set `schemaGate: false`, and the app's last full deploy ran on `@fjall/components-infrastructure` 43 or later. Any other service like that always needs a full deploy.
 
-It compares with the last full deploy, not with the database itself. So after you restore a database to an earlier point, run a full deploy before a code only one.
+It compares with what the last full or infrastructure only deploy recorded, not with the database itself. So after you restore a database to an earlier point, run a full deploy before a code only one.
 
-An app that puts something into its templates that changes on every commit, such as the commit's SHA, always differs. For such an app, build the image first and roll it with `image-tag`, which compares nothing.
+An app that puts something into its templates that changes on every commit, such as the commit's SHA, always differs. For such an app, build the image first and roll it with `image-tag`, which compares nothing. The roll doesn't stop for a new database migration, so each time, check first that you don't [need a full deploy](#database-migrations).
 
 The comparison reads what a full deploy's plan reads, so the step's AWS role needs the access a plan uses as well as the image push and the roll.
 
-Through fjall 42, a code only deploy on a fresh runner is refused. There, use a full deploy, or `image-tag` for an image already built, which rolls the services the app's Compute stack exports with no assembly. An app with a container image function in the roll needs the assembly for that too.
+Through fjall 42, a code only deploy on a fresh runner is refused. There, use a full deploy. If no [database migration](#database-migrations) needs one, you can also use `image-tag` with an image already built, which rolls the services the app's Compute stack exports with no assembly. An app with a container image function in the roll needs the assembly for that too.
 
-Where a step earlier in the same job wrote the assembly, such as an `infra-only` deploy ([Split Infrastructure and Code Deploys](#split-infrastructure-and-code-deploys)), the code only step rolls from it on any version, and compares nothing.
+Where the checkout already holds an assembly, such as one a step earlier in the same job wrote, the code only deploy rolls from it on any version. It compares nothing then, so it doesn't stop for a new database migration.
 
 ## Examples
 
@@ -515,7 +528,7 @@ The shared ending holds only where the services run the same image, because a ta
     FJALL_API_KEY: ${{ secrets.FJALL_API_KEY }}
 ```
 
-Find valid tags with `fjall releases my-app` (each release records the image tags it shipped), from the original deploy's output, or from the app's ECR repository. An image-tag rollback re-pins application code only — it does not revert infrastructure changes or roll back database migrations.
+Find valid tags with `fjall releases my-app` (each release records the image tags it shipped), from the original deploy's output, or from the app's ECR repository. An image-tag rollback re-pins application code only — it does not revert infrastructure changes or roll back database migrations. An image that has never been live may need a migration this roll doesn't run, so check first that you don't [need a full deploy](#database-migrations).
 
 ### Build-Time Args and Secrets
 
@@ -553,6 +566,8 @@ This deletes the app from AWS and asks nobody first. Never add it to a workflow 
 
 `service` narrows an `image-tag` roll, or a code only deploy, to one service. From fjall 40 it selects the service by its whole name, ignoring case, so `service: worker` rolls `worker`, never `scan-worker`, and a name that matches no service is refused, listing the services there are. Fjall 39 also selects every service whose name ends with the name given, so with it `service: worker` rolls `scan-worker` too. Through fjall 42 a code only deploy is refused on a fresh runner ([Code Only](#code-only)), so there roll an image already built.
 
+Neither runs a new database migration, so check first that you don't [need a full deploy](#database-migrations). A full deploy covers every service.
+
 ```yaml
 - uses: fjall-tech/fjall-deploy-action@v35
   with:
@@ -589,35 +604,6 @@ To pin an exact CLI release, put a version that `npm view fjall versions` lists 
     cli-version: "<exact version>"
   env:
     FJALL_API_KEY: ${{ secrets.FJALL_API_KEY }}
-```
-
-### Split Infrastructure and Code Deploys
-
-Run both steps in one job: the code step builds and rolls what the assembly the infrastructure step synthesised to `fjall/<app>/cdk.out` declares. A code step in a job of its own starts on a fresh runner with no assembly. From fjall 43 it synthesises its own there, and through fjall 42 it is refused ([Code Only](#code-only)).
-
-```yaml
-permissions:
-  contents: read
-
-jobs:
-  deploy:
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v4
-      - uses: fjall-tech/fjall-deploy-action@v35
-        with:
-          target: my-app
-          deploy-target: production-use2
-          mode: infra-only
-        env:
-          FJALL_API_KEY: ${{ secrets.FJALL_API_KEY }}
-      - uses: fjall-tech/fjall-deploy-action@v35
-        with:
-          target: my-app
-          deploy-target: production-use2
-          mode: deploy-only
-        env:
-          FJALL_API_KEY: ${{ secrets.FJALL_API_KEY }}
 ```
 
 ### Staging to Production Promotion
@@ -679,7 +665,7 @@ Upgrade majors deliberately. A new action major either defaults to a new CLI maj
 
 ### v35.0.0
 
-v35 comes with fjall 44.0.0, and installs CLI 44 by default. Nothing else about how v35.0.0 runs has changed since the last v34 release. In a later 35.x release, `result` reads `failure` when a step before the deploy fails, where it was empty. A workflow pinned to `@v34` with no `cli-version` keeps CLI 43 until its owner moves the pin. A workflow on `@main` moves to v35 when v35 is published. A workflow that sets `cli-version` to a major or an exact version keeps that CLI. On every action major, `latest` moves to 44 once npm's `latest` is 44.0.0, and `auto` follows the app's `@fjall/components-infrastructure`.
+v35 comes with fjall 44.0.0, and installs CLI 44 by default. Nothing else about how v35.0.0 runs has changed since the last v34 release. In a later 35.x release, `result` reads `failure` when a step before the deploy fails, where it was empty, and the `fjall` command the action prints shows no build arg's value, no `build-secrets` line and no approval token. A workflow pinned to `@v34` with no `cli-version` keeps CLI 43 until its owner moves the pin. A workflow on `@main` moves to v35 when v35 is published. A workflow that sets `cli-version` to a major or an exact version keeps that CLI. On every action major, `latest` moves to 44 once npm's `latest` is 44.0.0, and `auto` follows the app's `@fjall/components-infrastructure`.
 
 Read the fjall 44.0.0 release note before you move, since 44.0.0 has breaking changes of its own. If the workflow deploys an organisation, read that note's first section. A deploy that runs as Fjall's own role now uses your Fjall deploy token to sign in to each member account, so allow the token every account and environment the deploy covers. It no longer goes into an account connected for scans only.
 

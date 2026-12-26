@@ -92,6 +92,10 @@ inputs:
     description: "From fjall 42, deploy only, and never with a tier target. Deploy even when fjall.io can't record the release, and exit 0, with the job's log saying the deploy went ahead untracked. Without it, an untracked deploy of an app that builds a container image stops before its build, and any other untracked deploy exits 5. It passes only a tracked deploy policy fjall.io confirms is optional, never an organisation that requires tracked deploys"
     required: false
     default: "false"
+  if-exists:
+    description: "From fjall 44.1, destroy only, and never with a tier target. Say that the application may already be gone, as in a clean up job. A destroy that finds nothing then gives no warning, unless the application is in another Region your organisation uses or one of those Regions couldn't be read. From fjall 45, a destroy that finds nothing fails without it"
+    required: false
+    default: "false"
   cli-version:
     description: "Pin the published fjall CLI version, `latest`, or `auto` (derive the engine major from the app's pinned @fjall/components-infrastructure, so the engine never skews across a major from the constructs it synthesises). Default: the plugin's compatible CLI major"
     required: false
@@ -165,10 +169,15 @@ runs:
         INPUT_DESTRUCTION_CONSENT_DIGEST: ${{ inputs.destruction-consent-digest }}
         INPUT_FORCE: ${{ inputs.force }}
         INPUT_FORCE_UNTRACKED: ${{ inputs.force-untracked }}
+        INPUT_IF_EXISTS: ${{ inputs.if-exists }}
         INPUT_CLI_VERSION: ${{ inputs.cli-version }}
         INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         INPUT_BUILD_RECORD: ${{ inputs.build-record }}
       run: |
+        # An inherited xtrace would print each input as it is read, so it is
+        # turned off first, as Run Fjall does.
+        { set +x; } 2>/dev/null
+
         # A refusal names the input and the rule, never the value: nothing has
         # shown what a refused value holds, and the job log keeps it. Keep in
         # lockstep with the Buildkite plugin's hooks/command.
@@ -199,6 +208,7 @@ runs:
         require_boolean auto-approve "${INPUT_AUTO_APPROVE}"
         require_boolean force "${INPUT_FORCE}"
         require_boolean force-untracked "${INPUT_FORCE_UNTRACKED}"
+        require_boolean if-exists "${INPUT_IF_EXISTS}"
         require_boolean build-record "${INPUT_BUILD_RECORD}"
 
         # A string input given an empty value is refused too, and for the
@@ -353,6 +363,7 @@ runs:
           if [ "${INPUT_COMMAND}" = "destroy" ] && [ -n "${INPUT_REMEDIATE}" ]; then INCOMPATIBLE+=("remediate"); fi
           if [ "${INPUT_COMMAND}" = "destroy" ] && [ -n "${INPUT_DESTRUCTION_CONSENT_DIGEST}" ]; then INCOMPATIBLE+=("destruction-consent-digest"); fi
           if [ "${INPUT_FORCE_UNTRACKED}" = "true" ]; then INCOMPATIBLE+=("force-untracked"); fi
+          if [ "${INPUT_IF_EXISTS}" = "true" ]; then INCOMPATIBLE+=("if-exists"); fi
           if [ "${#INCOMPATIBLE[@]}" -gt 0 ]; then
             echo "Error: these inputs are not valid with tier target '${INPUT_TARGET}': ${INCOMPATIBLE[*]}. Tier deploys accept only force, verbose, remediate, destruction-consent-digest and no-cascade (organisation only), and tier destroys only force, verbose and no-cascade." >&2
             exit 1
@@ -440,6 +451,10 @@ runs:
 
           if [ "${INPUT_FORCE_UNTRACKED}" = "true" ]; then
             ARGS+=(--force-untracked)
+          fi
+
+          if [ "${INPUT_IF_EXISTS}" = "true" ]; then
+            ARGS+=(--if-exists)
           fi
 
           if [ "${INPUT_VERBOSE}" = "true" ]; then
@@ -587,8 +602,43 @@ runs:
         # Written before the CLI runs, so a failed or `plan-pending` run still
         # hands Summarise image builds the time its builds started from.
         echo "started=${start}" >> "${GITHUB_OUTPUT}"
-        echo "::group::fjall ${args[*]}"
-        echo "Running: fjall ${args[*]}"
+
+        # The command as this step prints it, since anyone who can read the
+        # repository can read its log. GitHub prints the step's inputs itself,
+        # before the action starts, and nothing here can stop that. What
+        # follows --approval-token, --build-arg or --build-secret is not
+        # printed, but for a build arg's own name. A name is printed only when
+        # neither `=` nor a blank follows its `=`, because a pasted token can
+        # end in `=` with a blank or a carriage return after it. The argument
+        # before is compared as it was given, so a value that spells one of
+        # those flags hides more, never less. The Buildkite plugin has the
+        # same function.
+        shown_command() {
+          local shown="fjall" before="" arg build_args=0 build_secrets=0
+          for arg in "$@"; do
+            case "${before}" in
+              --approval-token) shown+=" (approval token, not shown)" ;;
+              --build-arg)
+                build_args=$((build_args + 1))
+                if [[ "${arg}" =~ ^([A-Za-z_][A-Za-z0-9_]*)=[^=[:space:]] ]]; then
+                  shown+=" ${BASH_REMATCH[1]}=(not shown)"
+                else
+                  shown+=" (build arg ${build_args}, not shown)"
+                fi
+                ;;
+              --build-secret)
+                build_secrets=$((build_secrets + 1))
+                shown+=" (build secret ${build_secrets}, not shown)"
+                ;;
+              *) shown+=" ${arg}" ;;
+            esac
+            before="${arg}"
+          done
+          printf '%s\n' "${shown}"
+        }
+        shown="$(shown_command "${args[@]}")"
+        echo "::group::${shown}"
+        echo "Running: ${shown}"
 
         # The CLI writes its withheld record here when it exits 4 itself,
         # which tells its own withheld deploy from Node's exit 4, a failed
