@@ -4,7 +4,7 @@ A GitHub Action to deploy, destroy, or build [Fjall](https://fjall.io) applicati
 
 This is a thin shim onto `fjall ci run` — it installs the CLI and delegates. The CLI owns command and flag validation, so an invalid combination (for example `mode` with `command: destroy`) fails with a directional error from `fjall` rather than being silently dropped.
 
-A tier `target` (`organisation`, `platform`, or `account`) runs the tier's own command, such as `fjall org deploy` or `fjall platform deploy`, and accepts only the flags that tier honours (`force`, `verbose`, for `organisation` `no-cascade`, and on a deploy `remediate` and `destruction-consent-digest`). From fjall 39.0.12, an `account` or `platform` destroy is refused, because it destroyed every stack in the organisation, and from fjall 40 it removes only that tier's stack. Any app property, or one only an app deploy reads, paired with a tier target is refused at the plugin boundary rather than silently dropped. A `platform` or `account` deploy takes the consent pair from fjall 41, and the fjall 40 this action installs by default refuses it there as an unknown option.
+A tier `target` (`organisation`, `platform`, or `account`) runs the tier's own command, such as `fjall org deploy` or `fjall platform deploy`, and accepts only the flags that tier honours (`force`, `verbose`, for `organisation` `no-cascade`, and on a deploy `remediate` and `destruction-consent-digest`). From fjall 39.0.12, an `account` or `platform` destroy is refused, because it destroyed every stack in the organisation, and from fjall 40 it removes only that tier's stack. Any app property, or one only an app deploy reads, paired with a tier target is refused at the plugin boundary rather than silently dropped. A `platform` or `account` deploy takes the consent pair from fjall 41, and fjall 40 refuses it there as an unknown option.
 
 ## Quick Start
 
@@ -13,6 +13,9 @@ name: Deploy
 on:
   push:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   deploy:
@@ -44,13 +47,13 @@ Two credentials are involved: a Fjall deploy token (`FJALL_API_KEY`) and AWS cre
 
 ### Fjall API Key
 
-The CLI authenticates to Fjall via `FJALL_API_KEY` — an app-scoped `fjall_dk_` deploy token used to record the deployment, hold the app's deploy slot, and read organisation config. A deploy token is minted only in a signed in browser session of an owner or admin. From a checkout of the repository, run `fjall ci token create --app <app> --target <target>` (CLI 40.0.1 or later). You approve its request in your own browser session, because only the person whose Fjall credential opened a request can approve it. Then the command stores the token as the `FJALL_API_KEY` repository secret itself, through `gh`. Or mint one on **Settings → CI/CD Tokens** in the [Fjall dashboard](https://fjall.io), the page whose URL `fjall ci setup` prints. Tokens expire after at most 90 days. To rotate, run the command again, or re-mint from the same page and update the secret.
+The CLI authenticates to Fjall via `FJALL_API_KEY` — an app-scoped `fjall_dk_` deploy token used to record the deployment, hold the app's deploy slot, and read organisation config. A deploy token is minted only in a signed in browser session of an owner or admin. From a checkout of the repository, run `fjall ci token create --app <app> --target <target>` (CLI 40.0.1 or later). You approve its request in your own browser session, because only the person whose Fjall credential opened a request can approve it. Then the command stores the token as the `FJALL_API_KEY` repository secret itself, through `gh`. Or mint one on **Settings → CI/CD Tokens** in the [Fjall dashboard](https://fjall.io), the page whose URL `fjall ci setup` prints. Tokens expire after at most 90 days. To rotate, run the command again, or re-mint from the same page and update the secret. Then revoke the old token with `fjall ci token revoke <id>`, because it goes on working until it expires. If you keep the token in environments, rotate it as [Keep the deploy token to `main`](#keep-the-deploy-token-to-main) says, because the command without `--print` stores it as a repository secret.
 
 With CLI 41.0.0 or later, the step Warn of the key's expiry raises a warning on the job after the `fjall` command, whatever its result, for a token inside its last 14 days, one whose expiry the CLI couldn't read, and one the web app refused at sign in, as it refuses an expired token. A run that stops before the web app judges its token writes no notice, so the step logs no verdict rather than a pass. A tier target reads no notice. The step never changes the action's result.
 
-Store the token as a repository secret named `FJALL_API_KEY` (`gh secret set FJALL_API_KEY`) and pass it in the step's `env:` block as in the Quick Start. It takes precedence over any credentials stored on the runner (`~/.fjall/auth.json`).
+Store the token as a repository secret named `FJALL_API_KEY` (`gh secret set FJALL_API_KEY`) and pass it in the step's `env:` block as in the Quick Start. Anybody who can push a branch can use a repository secret, so where your plan has environments, [keep it to `main`](#keep-the-deploy-token-to-main) instead. The token takes precedence over any credentials stored on the runner (`~/.fjall/auth.json`).
 
-GitHub hands that env to every step of the action. Every step but Run Fjall takes the token and any AWS keys out of it. Check inputs, Setup Node.js, Warn of the key's expiry and Summarise image builds blank them in their `env:`, and Install Fjall CLI unsets them before it installs the CLI, which runs no package's install scripts. Run Fjall takes the token out of its own environment too, and hands it to the `fjall` command alone. When the job grants `id-token: write`, the runner also sets GitHub's OIDC request token in every step, after the step's `env:`. Install Fjall CLI, Warn of the key's expiry and Summarise image builds remove it, while Check inputs, which runs no command but `mktemp`, and Setup Node.js keep it. The runner also gives the commit-pinned `actions/setup-node` step its own runtime token.
+GitHub hands that env to every step of the action. Every step but Run Fjall takes the token and any AWS keys out of it. Check inputs, Setup Node.js, Warn of the key's expiry and Summarise image builds blank them in their `env:`, and Install Fjall CLI unsets them before it installs the CLI, which runs no package's install scripts. Run Fjall takes the token out of its own environment too, and hands it to the `fjall` command. That command runs your project's own code, which can read the token, so run this action only on code you've reviewed. When the job grants `id-token: write`, the runner also sets GitHub's OIDC request token in every step, after the step's `env:`. Install Fjall CLI, Warn of the key's expiry and Summarise image builds remove it, while Check inputs, which runs no command but `mktemp`, and Setup Node.js keep it. The runner also gives the commit-pinned `actions/setup-node` step its own runtime token.
 
 ### AWS Credentials
 
@@ -221,12 +224,12 @@ A plan and the approval gate cover a full or `infra-only` deploy. `mode: deploy-
 
 ## Outputs
 
-| Output              | Description                                                                                                                                                             |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `result`            | `success`, `plan-pending` (exit code 2 — see below), `withheld` (exit code 4 on a deploy, from v32), `untracked` (exit code 5 on a deploy, from fjall 42), or `failure` |
-| `duration`          | Command duration in seconds                                                                                                                                             |
-| `approval-token`    | Token emitted by a `plan` run with pending changes; feed back via the `approval-token` input                                                                            |
-| `build-record-path` | Path of the `.dockerbuild` record a run with `build-record: true` kept, for a later step to upload. Empty when none was kept                                            |
+| Output              | Description                                                                                                                                                                                                                |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `result`            | `success`, `plan-pending` (exit code 2 — see below), `withheld` (exit code 4 on a deploy, from v32), `untracked` (exit code 5 on a deploy, from fjall 42), or `failure`, which a run whose earlier step failed reports too |
+| `duration`          | Command duration in seconds                                                                                                                                                                                                |
+| `approval-token`    | Token emitted by a `plan` run with pending changes; feed back via the `approval-token` input within 15 minutes                                                                                                             |
+| `build-record-path` | Path of the `.dockerbuild` record a run with `build-record: true` kept, for a later step to upload. Empty when none was kept                                                                                               |
 
 ## Exit Codes
 
@@ -399,51 +402,102 @@ Where a step earlier in the same job wrote the assembly, such as an `infra-only`
 
 ## Examples
 
-### Plan Gate (review changes before applying)
+### Plan Gate (a person approves before anything changes)
 
-Compute the change plan on pull requests without mutating anything:
+One job makes the plan. A second waits for a reviewer, then deploys.
 
-```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
-  id: plan
-  continue-on-error: true
-  with:
-    target: my-app
-    deploy-target: production-use1
-    plan: true
-  env:
-    FJALL_API_KEY: ${{ secrets.FJALL_API_KEY }}
-
-- name: Fail unless plan is clean
-  if: steps.plan.outputs.result == 'failure'
-  run: exit 1
-```
-
-Then apply the approved plan (the token is digest-bound — the apply re-verifies that the plan has not drifted). A plan with no changes prints no token, so run the apply only when changes are pending:
+This needs an environment with a required reviewer. Add one under **Settings → Environments** in your repository. On GitHub's Free, Pro and Team plans, required reviewers work only in public repositories. Without a reviewer, the second job doesn't wait for anybody, so see [Without required reviewers](#without-required-reviewers) instead.
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
-  if: steps.plan.outputs.result == 'plan-pending'
-  with:
-    target: my-app
-    deploy-target: production-use1
-    approval-token: ${{ steps.plan.outputs.approval-token }}
-  env:
-    FJALL_API_KEY: ${{ secrets.FJALL_API_KEY }}
+name: Deploy
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fjall-deploy-my-app
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04-arm
+    # No reviewer here, so this runs at once, with a token that can deploy. So
+    # protect main, and review each change before it gets there.
+    environment: production-plan
+    outputs:
+      result: ${{ steps.plan.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: fjall-tech/fjall-deploy-action@v35
+        id: plan
+        continue-on-error: true
+        with:
+          target: my-app
+          deploy-target: production-use1
+          plan: true
+        env:
+          FJALL_API_KEY: ${{ secrets.FJALL_API_KEY }}
+
+      - name: Fail unless the plan finished
+        if: steps.plan.outputs.result != 'success' && steps.plan.outputs.result != 'plan-pending'
+        run: exit 1
+
+  apply:
+    needs: plan
+    if: needs.plan.outputs.result == 'plan-pending'
+    runs-on: ubuntu-24.04-arm
+    # Add a required reviewer to this environment in the repository's settings
+    # first. Without one, this job deploys straight after the plan.
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: fjall-tech/fjall-deploy-action@v35
+        with:
+          target: my-app
+          deploy-target: production-use1
+          require-approval: true
+          auto-approve: true
+        env:
+          FJALL_API_KEY: ${{ secrets.FJALL_API_KEY }}
 ```
 
-Or approve in one shot in trusted pipelines:
+- **Protect `main`, so that nothing reaches it without a review.** The `plan` job runs your project's code with a token that can deploy, before anybody approves. So whoever can push to `main` can deploy without the reviewer.
+- **The reviewer approves the commit, after reading its plan** in the `plan` job's log. A plan that was cancelled also gives `plan-pending`, so approve only one that finished.
+- **The `apply` job plans again before it deploys.** Its plan can differ if something in AWS changed while it waited, or if a newer CLI came out. If it does, the job deploys the new plan and asks nobody again. To rule out a newer CLI, pin `cli-version` ([Pin CLI Version](#pin-cli-version)).
+- **Approving can be enough to delete or replace something.** Read every destructive line of the plan first. Some of those changes need a consent of their own as well, and they stop the `apply` job. Its log names the `remediate` and `destruction-consent-digest` inputs that give it.
+- **A run that waits holds up the next one.** Reject it if a newer commit has to go out first.
+- **To need a second person,** turn on **Prevent self-review** in the environment. Without it, a reviewer can approve their own push.
 
-```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
-  with:
-    target: my-app
-    deploy-target: production-use1
-    require-approval: true
-    auto-approve: true
-  env:
-    FJALL_API_KEY: ${{ secrets.FJALL_API_KEY }}
-```
+#### Keep the deploy token to `main`
+
+A reviewer guards this workflow and not the token. Anybody who can push a branch can use a repository secret in a workflow of their own, even when `main` is protected. So keep the token in the 2 environments instead. That works in a public repository on any plan, and in a private one on GitHub Pro, Team or Enterprise.
+
+1. **Protect `main`,** so that nothing reaches it without a review. Anybody who can push to it can use the token, because `production-plan` has no reviewer.
+2. **Create the environments** `production` and `production-plan`, and limit each to `main` under **Deployment branches and tags**.
+3. **Make a new token,** with `fjall ci token create --app <app> --target <target> --print` at a terminal. Store it in both environments, with `gh secret set FJALL_API_KEY --env production` and then `gh secret set FJALL_API_KEY --env production-plan`.
+4. **If you sign in to AWS yourself,** store those keys in the environments as well, and delete them from the repository in step 6. If you use a role, add the environments to its trust policy first, because GitHub tells AWS the environment and not the branch once a job names one.
+5. **Give every job that deploys an environment,** the ones in your other workflows included, and set each environment up the same way. A job reads an environment's secret only when it names that environment.
+6. **Delete the repository secret** `FJALL_API_KEY`, and revoke the old token with `fjall ci token revoke <id>`. Until you do both, any branch can still use the old one.
+
+To replace the token later, repeat step 3 for each environment that holds it, then revoke the old one. Always pass `--print`. Without it, `fjall ci token create` stores the new token as a repository secret again.
+
+In a private repository on the Free plan, give write access only to people you'd trust to deploy. On any plan, never run this workflow for a pull request.
+
+#### Without required reviewers
+
+Review the change on its pull request, before it reaches `main`. Then deploy on each push to `main`, as in the [Quick Start](#quick-start).
+
+- **In a public repository, or on GitHub Pro, Team or Enterprise,** protect `main`, so that nothing reaches it unreviewed, and [keep the deploy token to it](#keep-the-deploy-token-to-main). For that, give the Quick Start's `deploy` job `environment: production`, with no reviewer.
+- **In a private repository on the Free plan,** neither of those is available, so nothing enforces the review. Agree with your team that nobody pushes to `main` directly, and give write access only to people you'd trust to deploy.
+
+#### The approval token
+
+A plan with changes also gives an `approval-token`. A deploy given that token goes ahead only while the plan is still the same. **It lasts 15 minutes** from when the plan finished, so it suits a deploy that follows straight away, and not one that waits for a person. Don't rely on it to notice a change in your application's code.
 
 ### Roll Back to a Previous Image
 
@@ -481,7 +535,10 @@ Find valid tags with `fjall releases my-app` (each release records the image tag
 
 ### Destroy with Force
 
+This deletes the app from AWS and asks nobody first. Never add it to a workflow that runs on a push. Put it in one a person starts, with `workflow_dispatch` as its only trigger, and in an environment with a required reviewer where your plan offers one.
+
 ```yaml
+# Only in a workflow a person starts, never one that runs on a push.
 - uses: fjall-tech/fjall-deploy-action@v35
   with:
     command: destroy
@@ -539,15 +596,14 @@ To pin an exact CLI release, put a version that `npm view fjall versions` lists 
 Run both steps in one job: the code step builds and rolls what the assembly the infrastructure step synthesised to `fjall/<app>/cdk.out` declares. A code step in a job of its own starts on a fresh runner with no assembly. From fjall 43 it synthesises its own there, and through fjall 42 it is refused ([Code Only](#code-only)).
 
 ```yaml
+permissions:
+  contents: read
+
 jobs:
   deploy:
     runs-on: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v4
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: arn:aws:iam::123456789012:role/deploy
-          aws-region: us-east-2
       - uses: fjall-tech/fjall-deploy-action@v35
         with:
           target: my-app
@@ -566,11 +622,16 @@ jobs:
 
 ### Staging to Production Promotion
 
+The production job starts as soon as staging has deployed. To have a person approve it first, add a required reviewer to the `production` environment, where your plan offers one ([Plan Gate](#plan-gate-a-person-approves-before-anything-changes)).
+
 ```yaml
 name: Deploy
 on:
   push:
     branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   staging:
@@ -578,10 +639,6 @@ jobs:
     environment: staging
     steps:
       - uses: actions/checkout@v4
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: us-east-2
       - uses: fjall-tech/fjall-deploy-action@v35
         with:
           target: my-app
@@ -592,13 +649,11 @@ jobs:
   production:
     needs: staging
     runs-on: ubuntu-24.04-arm
+    # Starts as soon as staging has deployed, unless this environment has a
+    # required reviewer.
     environment: production
     steps:
       - uses: actions/checkout@v4
-      - uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
-          aws-region: us-east-2
       - uses: fjall-tech/fjall-deploy-action@v35
         with:
           target: my-app
@@ -615,7 +670,7 @@ A step that names only `environment` needs exactly one connected account on that
 
 Two pins interact, and they move together:
 
-- **The action ref** — `fjall-tech/fjall-deploy-action@v35` is a moving major tag, repointed at the latest 35.x release on each republish; pin an exact tag (`@v35.0.0`) for maximum determinism.
+- **The action ref** — `fjall-tech/fjall-deploy-action@v35` is a moving major tag, repointed at the latest 35.x release on each republish; pin an exact tag (`@v35.0.0`) to keep the action itself the same. The CLI it installs still moves within its major, so pin `cli-version` as well.
 - **`cli-version`** — the `fjall` CLI the action installs per run; it defaults to the action major's compatible CLI major.
 
 Upgrade majors deliberately. A new action major either defaults to a new CLI major, or changes the action's own contract on the same CLI major, as v30 did: read its entry under [Breaking changes](#breaking-changes) before moving the ref, and when the CLI major changes, move any explicit `cli-version` pin in the same change.
@@ -624,7 +679,7 @@ Upgrade majors deliberately. A new action major either defaults to a new CLI maj
 
 ### v35.0.0
 
-v35 comes with fjall 44.0.0, and installs CLI 44 by default. Nothing else about how the action runs has changed since the last v34 release. A workflow pinned to `@v34` with no `cli-version` keeps CLI 43 until its owner moves the pin. A workflow on `@main` moves to v35 when v35 is published. A workflow that sets `cli-version` to a major or an exact version keeps that CLI. On every action major, `latest` moves to 44 once npm's `latest` is 44.0.0, and `auto` follows the app's `@fjall/components-infrastructure`.
+v35 comes with fjall 44.0.0, and installs CLI 44 by default. Nothing else about how v35.0.0 runs has changed since the last v34 release. In a later 35.x release, `result` reads `failure` when a step before the deploy fails, where it was empty. A workflow pinned to `@v34` with no `cli-version` keeps CLI 43 until its owner moves the pin. A workflow on `@main` moves to v35 when v35 is published. A workflow that sets `cli-version` to a major or an exact version keeps that CLI. On every action major, `latest` moves to 44 once npm's `latest` is 44.0.0, and `auto` follows the app's `@fjall/components-infrastructure`.
 
 Read the fjall 44.0.0 release note before you move, since 44.0.0 has breaking changes of its own. If the workflow deploys an organisation, read that note's first section. A deploy that runs as Fjall's own role now uses your Fjall deploy token to sign in to each member account, so allow the token every account and environment the deploy covers. It no longer goes into an account connected for scans only.
 
@@ -662,7 +717,7 @@ v30 is a new action major, so a workflow pinned to `@v29` keeps the old behaviou
 An input given an empty value, and a boolean that is not exactly `true` or `false`, now stops the action at its first step, Check inputs, before Node or the CLI is installed, with an error naming the input and never repeating the value. Before, an empty value read as the input left out, or worse (an empty `cli-version` installed the newest release of any major), and a boolean spelled any other way took the false arm: a step asked to plan deployed, an approval gate was dropped, an organisation deploy or destroy cascaded. An input left out takes its default as before, and `-` means none for every input without a default of its own.
 
 - **An empty value of any input:** an expression that came out empty (`${{ env.ROLLBACK_TAG }}` with the variable unset), or a value left blank on purpose, now stops the action. Leave the input out, give it a value, or, for an input without a default, end the expression with `|| '-'` (`image-tag: ${{ inputs.image-tag || '-' }}`), which also closes `<condition> && '<value>'`. Pass `approval-token` the plan's output as it is: with `|| '-'`, an apply after a cancelled plan runs with no token and could deploy with no reviewed plan, unless the step sets `require-approval: true` without `auto-approve: true`.
-- **A plan step's token handed to an apply step:** after a plan with no changes the `approval-token` output is empty, so the apply step now stops. Run the apply step only when the plan's `result` output is `plan-pending`, as the Plan Gate example does.
+- **A plan step's token handed to an apply step:** after a plan with no changes the `approval-token` output is empty, so the apply step now stops. Run the apply step only when the plan's `result` output is `plan-pending`.
 - **A false not written as `false`:** quoted `'False'`, `'no'` or `'0'`; unquoted `0`, `no`, `off` or `n`; a padded value; or an expression that resolves to one of these. These read as false, and now stop the action. Write `false`, or leave the input out.
 - **A true not written as `true`:** quoted `'True'` or `'yes'`; unquoted `1`, `yes`, `on` or `y`. These ran the false arm before. Write `true`, and check what earlier runs did. Unquoted `True` and `TRUE` reach the action as `true`.
 - **`-`:** the inputs with no value of their own (`service`, `environment`, `deploy-target`, `region`, `image-tag`, `approval-token`, `build-args`, `build-secrets`) now declare `-` as their default in `action.yml`, in place of `""`, and read it as left out, as the Buildkite plugin does. Every other input refuses it in Check inputs, `cli-version` and `working-directory` included, which handed it to npm as a version and to the Run Fjall step as its directory.
@@ -698,7 +753,7 @@ The Fjall API refuses deploys from a CLI older than the app's engine floor. The 
 
 Two different credentials can fail — the error tells you which:
 
-- **Fjall API errors** (401/403 from the Fjall API) mean `FJALL_API_KEY` is missing, expired, or revoked. Deploy tokens live at most 90 days. Run `fjall ci token create` again for a replacement, or mint one in the dashboard (**Settings → CI/CD Tokens**) and update the repository secret.
+- **Fjall API errors** (401/403 from the Fjall API) mean `FJALL_API_KEY` is missing, expired, or revoked. Deploy tokens live at most 90 days. Run `fjall ci token create` again for a replacement, or mint one in the dashboard (**Settings → CI/CD Tokens**) and update the secret wherever you keep it. If that's in environments, pass `--print` and update each of them ([Keep the deploy token to `main`](#keep-the-deploy-token-to-main)). A job that names an environment without the secret finds it missing too.
 - **AWS SDK errors** (`ExpiredToken`, `AccessDenied`, credential-chain failures naming AWS services) mean the workflow's AWS credentials are wrong — see [Authentication](#authentication).
 
 ### Build summary missing or partial
