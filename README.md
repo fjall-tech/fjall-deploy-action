@@ -231,12 +231,12 @@ The `fjall` command the action prints shows a build arg's name and no value, or 
 
 ## Outputs
 
-| Output              | Description                                                                                                                                                                                                                |
-| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `result`            | `success`, `plan-pending` (exit code 2 — see below), `withheld` (exit code 4 on a deploy, from v32), `untracked` (exit code 5 on a deploy, from fjall 42), or `failure`, which a run whose earlier step failed reports too |
-| `duration`          | Command duration in seconds                                                                                                                                                                                                |
-| `approval-token`    | Token emitted by a `plan` run with pending changes; feed back via the `approval-token` input within 15 minutes                                                                                                             |
-| `build-record-path` | Path of the `.dockerbuild` record a run with `build-record: true` kept, for a later step to upload. Empty when none was kept                                                                                               |
+| Output              | Description                                                                                                                                                                                                                                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `result`            | `success`, `plan-pending` (exit code 2 — see below), `withheld` (exit code 4 on a deploy, from v32), `untracked` (exit code 5 on a deploy, from fjall 42), `not-fully-deployed` (exit code 6 on an organisation deploy, from fjall 45), or `failure`, which a run whose earlier step failed reports too |
+| `duration`          | Command duration in seconds                                                                                                                                                                                                                                                                             |
+| `approval-token`    | Token emitted by a `plan` run with pending changes; feed back via the `approval-token` input within 15 minutes                                                                                                                                                                                          |
+| `build-record-path` | Path of the `.dockerbuild` record a run with `build-record: true` kept, for a later step to upload. Empty when none was kept                                                                                                                                                                            |
 
 ## Exit Codes
 
@@ -247,12 +247,15 @@ The `fjall` command the action prints shows a build arg's name and no value, or 
 | `2`  | Stopped without failing: a plan with changes pending approval, a plan refused at the approval gate, or a run cancelled before it completed, which can follow a partial change. `approval-token` is set only for pending changes |
 | `4`  | A deploy the CLI withheld, most often at its destruction consent until a destructive change is consented                                                                                                                        |
 | `5`  | From fjall 42. The deploy changed the app, but fjall.io recorded no release for it, so `fjall rollback` can't return to it. `force-untracked` accepts an untracked deploy and exits 0                                           |
+| `6`  | From fjall 45. An organisation deploy where nothing failed, but that left an account short of what it was asked to apply                                                                                                        |
 
 The action propagates exit code 2, so a `plan` step with pending changes fails the job unless you set `continue-on-error: true` and branch on the `result` output.
 
 Exit code 4 means the CLI withheld the deploy, most often at its destruction consent until a destructive change is consented. The log says why the deploy stopped, and what applied before the stop, if anything did. A destroy that exits 4 sets `failure` on every major, with no warning.
 
 Exit code 5, from fjall 42, means the deploy went ahead, but fjall.io recorded no release for it, so `fjall rollback` can't return to it. It sets `result` to `untracked` and still fails the step, so a workflow that branches on `failure` to catch a deploy that didn't succeed should read `untracked` as well. The `force-untracked` input accepts an untracked deploy and exits 0.
+
+Exit code 6, from fjall 45, means nothing failed, but the organisation isn't fully deployed. The log names each account the deploy left, why, and what to do next. It sets `result` to `not-fully-deployed` and still fails the step, so a workflow that branches on `failure` to catch a deploy that didn't succeed should read `not-fully-deployed` as well.
 
 On v31 a deploy's exit code 4 sets `result` to `failure` and raises a warning naming the `remediate` and `destruction-consent-digest` inputs that consent. If the log prints a rerun hint, run again with `remediate` listing each `<name>=<verb>` the hint names and `destruction-consent-digest` set to the ticket's `ticket digest:` value. If it asks for a config change, make it in your own repository and commit it, since the job's checkout is discarded. A Node that fails to start with its own exit 4 raises the same warning and sets the same `result`.
 

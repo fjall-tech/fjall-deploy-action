@@ -111,7 +111,7 @@ inputs:
 
 outputs:
   result:
-    description: "Command result: success, plan-pending (exit code 2: the run stopped without failing, with changes pending approval, refused at the approval gate, or cancelled before it completed, which can follow a partial change; approval-token is set only for pending changes), withheld (exit code 4 from v32, a deploy stopped at its destruction consent, which v31 reports as failure), untracked (exit code 5 from fjall 42, a deploy that went ahead but that fjall.io recorded no release for, which still fails the step), or failure, which a cancelled run that ended on a failure the cancel didn't cause, such as a call AWS refused, also reports, and so does a run whose earlier step failed, such as an input the action refused or a CLI version it couldn't install"
+    description: "Command result: success, plan-pending (exit code 2: the run stopped without failing, with changes pending approval, refused at the approval gate, or cancelled before it completed, which can follow a partial change; approval-token is set only for pending changes), withheld (exit code 4 from v32, a deploy stopped at its destruction consent, which v31 reports as failure), untracked (exit code 5 from fjall 42, a deploy that went ahead but that fjall.io recorded no release for, which still fails the step), not-fully-deployed (exit code 6 from fjall 45, an organisation deploy where nothing failed but that left an account short, which still fails the step), or failure, which a cancelled run that ended on a failure the cancel didn't cause, such as a call AWS refused, also reports, and so does a run whose earlier step failed, such as an input the action refused or a CLI version it couldn't install"
     value: ${{ steps.run.outputs.result || 'failure' }}
   duration:
     description: "Command duration in seconds"
@@ -691,6 +691,13 @@ runs:
         elif [ "${command}" = "deploy" ] && [ "${exit_code}" -eq 5 ]; then
           echo "result=untracked" >> "${GITHUB_OUTPUT}"
           exit 5
+        # Exit 6 is NOT_FULLY_DEPLOYED_EXIT_CODE: nothing failed, but an
+        # organisation deploy left an account short. It still
+        # fails the step. ciPluginParity check 11 holds this arm to the CLI's
+        # constant.
+        elif [ "${command}" = "deploy" ] && [ "${exit_code}" -eq 6 ]; then
+          echo "result=not-fully-deployed" >> "${GITHUB_OUTPUT}"
+          exit 6
         else
           # The CLI's withheld record, read only for a deploy's exit 4. A
           # line that doesn't match leaves withheld_kind empty, as no record
