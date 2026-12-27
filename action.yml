@@ -93,7 +93,7 @@ inputs:
     required: false
     default: "false"
   if-exists:
-    description: "From fjall 44.1, destroy only, and never with a tier target. Say that the application may already be gone, as in a clean up job. A destroy that finds nothing then gives no warning, unless the application is in another Region your organisation uses or one of those Regions couldn't be read. From fjall 45, a destroy that finds nothing fails without it"
+    description: "Destroy only. An application takes it from fjall 44.1, and a tier target from fjall 45. Say that the target may already be gone, as in a clean up job. From fjall 45, a destroy that finds no stack fails without it, and still fails with it when a stack is in another Region your organisation uses or one of those Regions couldn't be read"
     required: false
     default: "false"
   cli-version:
@@ -337,8 +337,8 @@ runs:
 
         if [ -n "${TIER_NOUN}" ]; then
           # Tier path. The tier leaves honour only --force, --verbose,
-          # (organisation) --no-cascade and, on deploy, the consent pair below
-          # the branch — every app/deploy-only/approval-gate
+          # (organisation) --no-cascade, on destroy --if-exists and, on
+          # deploy, the consent pair below the branch — every app/deploy-only/approval-gate
           # input is rejected here rather than silently dropped, so a
           # `plan: true` can never become an unpreviewed tier mutation.
           if [ "${INPUT_COMMAND}" != "deploy" ] && [ "${INPUT_COMMAND}" != "destroy" ]; then
@@ -363,9 +363,9 @@ runs:
           if [ "${INPUT_COMMAND}" = "destroy" ] && [ -n "${INPUT_REMEDIATE}" ]; then INCOMPATIBLE+=("remediate"); fi
           if [ "${INPUT_COMMAND}" = "destroy" ] && [ -n "${INPUT_DESTRUCTION_CONSENT_DIGEST}" ]; then INCOMPATIBLE+=("destruction-consent-digest"); fi
           if [ "${INPUT_FORCE_UNTRACKED}" = "true" ]; then INCOMPATIBLE+=("force-untracked"); fi
-          if [ "${INPUT_IF_EXISTS}" = "true" ]; then INCOMPATIBLE+=("if-exists"); fi
+          if [ "${INPUT_COMMAND}" = "deploy" ] && [ "${INPUT_IF_EXISTS}" = "true" ]; then INCOMPATIBLE+=("if-exists"); fi
           if [ "${#INCOMPATIBLE[@]}" -gt 0 ]; then
-            echo "Error: these inputs are not valid with tier target '${INPUT_TARGET}': ${INCOMPATIBLE[*]}. Tier deploys accept only force, verbose, remediate, destruction-consent-digest and no-cascade (organisation only), and tier destroys only force, verbose and no-cascade." >&2
+            echo "Error: these inputs are not valid with tier target '${INPUT_TARGET}': ${INCOMPATIBLE[*]}. Tier deploys accept only force, verbose, remediate, destruction-consent-digest and no-cascade (organisation only), and tier destroys only force, verbose, if-exists and no-cascade." >&2
             exit 1
           fi
 
@@ -383,6 +383,9 @@ runs:
           fi
           if [ "${INPUT_NO_CASCADE}" = "true" ]; then
             ARGS+=(--no-cascade)
+          fi
+          if [ "${INPUT_IF_EXISTS}" = "true" ]; then
+            ARGS+=(--if-exists)
           fi
         else
           # App path — thin shim onto `fjall ci run`; the CLI owns argv assembly
