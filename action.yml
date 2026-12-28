@@ -327,9 +327,11 @@ runs:
 
         # A run keeps the build record only when it builds images. A destroy
         # and a tier target build none, so they keep none whatever
-        # build-record says, rather than refuse it. It is on by default, and
-        # GitHub hands this step a value the workflow set and the default
-        # alike. Keep in lockstep with the Buildkite plugin's hooks/command.
+        # build-record says, rather than refuse it, since GitHub hands this step
+        # a value the workflow set and the default alike. Keep that in lockstep
+        # with the Buildkite plugin's hooks/command. From plugin major 36 the
+        # defaults differ on purpose (FJL-6762): it is on here, where the
+        # record stays on the runner, and off in the plugin, which uploads it.
         KEEP_RECORD="false"
         if [ "${INPUT_BUILD_RECORD}" = "true" ] && [ "${INPUT_COMMAND}" != "destroy" ] && [ -z "${TIER_NOUN}" ]; then
           KEEP_RECORD="true"
