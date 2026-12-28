@@ -6,6 +6,8 @@ This is a thin shim onto `fjall ci run` — it installs the CLI and delegates. T
 
 A tier `target` (`organisation`, `platform`, or `account`) runs the tier's own command, such as `fjall org deploy` or `fjall platform deploy`, and accepts only the flags that tier honours (`force`, `verbose`, for `organisation` `no-cascade`, on a deploy `remediate` and `destruction-consent-digest`, and on a destroy, from fjall 45, `if-exists`). From fjall 39.0.12, an `account` or `platform` destroy is refused, because it destroyed every stack in the organisation, and from fjall 40 it removes only that tier's stack. Any app property, or one only an app deploy reads, paired with a tier target is refused at the plugin boundary rather than silently dropped. A `platform` or `account` deploy takes the consent pair from fjall 41, and fjall 40 refuses it there as an unknown option.
 
+From fjall 45, an `account` or `platform` destroy also fails, before it changes anything, when the stack holds the role this job signs in as. That's so in the main Region of an account that wasn't connected with the Quick Create link. Deleting that role would end the job's own access part way. An administrator of the account runs the destroy with AWS keys for another role there.
+
 ## Quick Start
 
 ```yaml
