@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: fjall-tech/fjall-deploy-action@v35
+      - uses: fjall-tech/fjall-deploy-action@v36
         with:
           target: my-app
           deploy-target: production-use1
@@ -110,7 +110,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: fjall-tech/fjall-deploy-action@v35
+      - uses: fjall-tech/fjall-deploy-action@v36
         with:
           target: my-app
           deploy-target: production-use1
@@ -143,7 +143,7 @@ jobs:
           role-to-assume: arn:aws:iam::123456789012:role/deploy
           aws-region: us-east-1
 
-      - uses: fjall-tech/fjall-deploy-action@v35
+      - uses: fjall-tech/fjall-deploy-action@v36
         with:
           target: my-app
           deploy-target: production-use1
@@ -161,7 +161,7 @@ Pass long-lived keys as environment variables from GitHub Secrets. Least
 preferred — these do not expire on their own:
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
     deploy-target: production-use1
@@ -203,7 +203,7 @@ example) fails when they expire.
 | `force`                      | no       | `false`  | deploy, destroy    | Deploy: deploy every stack, including those with no detected changes (CloudFormation leaves an unchanged stack as it is). Destroy: bypass the busy-stack guard and destroy while the target's stacks are mid-operation. App destroys skip destruction confirmation in CI regardless; a tier destroy still needs force to pass its non-interactive confirmation                                                                                                                                                                                                                                                                                                             |
 | `force-untracked`            | no       | `false`  | deploy             | From fjall 42, and never with a tier target. Deploy even when fjall.io can't record the release, and exit 0. The job's log still says the deploy went ahead untracked, as it starts and again at its end, so `fjall rollback` can't return to it. Without it, an untracked deploy of an app that builds a container image stops before its build. An untracked `image-tag` deploy stops before it rolls anything, and from fjall 45 every untracked `mode: deploy-only` deploy stops too. Any other untracked deploy exits 5 and fails the step. It passes only a tracked deploy policy fjall.io confirms is optional, never an organisation that requires tracked deploys |
 | `if-exists`                  | no       | `false`  | destroy            | An application takes it from fjall 44.1, and a tier target from fjall 45. Say that the target may already be gone, as in a clean up job. From fjall 45, a destroy that finds no stack fails without it, and still fails with it when a stack is in another Region your organisation uses or one of those Regions couldn't be read                                                                                                                                                                                                                                                                                                                                          |
-| `cli-version`                | no       | `44`     | —                  | Pin the published `fjall` CLI version. Defaults to this action's compatible major (floats across `44`.x, never crossing into the next major); `auto` derives the major from the app's pinned `@fjall/components-infrastructure`; `latest` installs the release npm's `latest` tag names                                                                                                                                                                                                                                                                                                                                                                                    |
+| `cli-version`                | no       | `45`     | —                  | Pin the published `fjall` CLI version. Defaults to this action's compatible major (floats across `45`.x, never crossing into the next major); `auto` derives the major from the app's pinned `@fjall/components-infrastructure`; `latest` installs the release npm's `latest` tag names                                                                                                                                                                                                                                                                                                                                                                                    |
 | `working-directory`          | no       | `.`      | —                  | Folder that holds the project's `fjall/` folder, relative to the repository's checkout. `fjall` runs there                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `build-record`               | no       | `true`   | deploy, build      | Keep BuildKit's record of the run's image builds for a later step to upload. It holds every build arg value, each Dockerfile's whole source and each build step's log, unmasked, so read [Keeping the build record](#keeping-the-build-record) before you upload it. Needs buildx 0.23.0 or later. A destroy and a tier target keep no record                                                                                                                                                                                                                                                                                                                              |
 
@@ -212,7 +212,7 @@ Boolean inputs take `true` or `false`. Leave one out for its default, which is `
 An input of any kind given an empty value stops the action the same way. The action cannot tell an expression that came out empty (`image-tag: ${{ env.ROLLBACK_TAG }}` with the variable unset) from a value left blank on purpose, and reading it as the input left out would turn that rollback into a build and deploy. Leave the input out, give it a value, or, for an input without a default of its own, pass `-`, which means none. Those inputs are `service`, `environment`, `deploy-target`, `region`, `image-tag`, `approval-token`, `build-args`, `build-secrets`, `remediate` and `destruction-consent-digest`, which default to it. Every other input refuses `-`, `cli-version` and `working-directory` included. Pass `approval-token` the plan's output as it is, never with a `|| '-'` ending: a plan cancelled before it finished leaves the output empty, and the empty value stops the apply step. Handed `-`, the step runs with no token and could deploy with no reviewed plan, unless it sets `require-approval: true` without `auto-approve: true`. To pass an optional value to any other of those inputs in one step, end the expression with `|| '-'`:
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
     deploy-target: production-use1
@@ -310,7 +310,7 @@ Notes follow the steps. An image built for a platform other than the runner's ow
 By default, with buildx 0.23.0 or later, the step also exports BuildKit's record of the run's image builds to one `.dockerbuild` file on the runner, and the `build-record-path` output gives its path. Docker Desktop 4.31 or later opens the file in its Builds view, with each step's timing and log, through Import builds or `docker buildx history import --file <file>`. The action uploads nothing itself, so add an `actions/upload-artifact` step after it, as below. Its `if:` uploads the record after a failed deploy too, and skips the upload when no record was kept.
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   id: deploy
   with:
     target: my-app
@@ -372,7 +372,7 @@ If `migrations.image` names an image outside the app's own repository, the roll 
 Deploys infrastructure and application code:
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
     deploy-target: production-use1
@@ -387,7 +387,7 @@ Deploys the stacks that changed, or every stack with `force`, and builds and rol
 **To release the code as well, use one [full deploy](#full-deploy-default) in place of this.** If you do run this one, make the app's next deploy to that account and region a full one. A code only deploy or an `image-tag` roll after it can put new code live without its database migration, even when the migration came in an earlier commit.
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
     deploy-target: production-use1
@@ -401,7 +401,7 @@ Deploys the stacks that changed, or every stack with `force`, and builds and rol
 Builds the app's images and rolls its services and container image functions to them. It changes no template and can put new code live without its database migration, so **check first that you don't [need a full deploy](#database-migrations).**
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
     deploy-target: production-use1
@@ -457,7 +457,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: fjall-tech/fjall-deploy-action@v35
+      - uses: fjall-tech/fjall-deploy-action@v36
         id: plan
         continue-on-error: true
         with:
@@ -481,7 +481,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: fjall-tech/fjall-deploy-action@v35
+      - uses: fjall-tech/fjall-deploy-action@v36
         with:
           target: my-app
           deploy-target: production-use1
@@ -531,7 +531,7 @@ A plan with changes also gives an `approval-token`. A deploy given that token go
 The shared ending holds only where the services run the same image, because a tag's ending comes from its image's digest. Where they run different images, the roll is refused and no service rolls. Roll each service in a step of its own instead, with `service` and its own tag (Deploy Specific Service, below).
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
     deploy-target: production-use1
@@ -547,7 +547,7 @@ From fjall 45, where the app migrates through Fjall's deploy hook, the roll also
 ### Build-Time Args and Secrets
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
     deploy-target: production-use1
@@ -566,7 +566,7 @@ This deletes the app from AWS and asks nobody first. Never add it to a workflow 
 
 ```yaml
 # Only in a workflow a person starts, never one that runs on a push.
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     command: destroy
     target: my-app
@@ -583,7 +583,7 @@ This deletes the app from AWS and asks nobody first. Never add it to a workflow 
 Neither is for a new database migration, so check first that you don't [need a full deploy](#database-migrations). A full deploy covers every service.
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
     deploy-target: production-use1
@@ -598,7 +598,7 @@ Neither is for a new database migration, so check first that you don't [need a f
 A tier `target` routes to the noun-verb tier command. This runs `fjall org deploy --non-interactive --no-cascade` (the organisation root stack without its platform/account cascade):
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: organisation
     no-cascade: true
@@ -611,7 +611,7 @@ A tier `target` routes to the noun-verb tier command. This runs `fjall org deplo
 To pin an exact CLI release, put a version that `npm view fjall versions` lists in place of the placeholder.
 
 ```yaml
-- uses: fjall-tech/fjall-deploy-action@v35
+- uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
     deploy-target: production-use1
@@ -639,7 +639,7 @@ jobs:
     environment: staging
     steps:
       - uses: actions/checkout@v4
-      - uses: fjall-tech/fjall-deploy-action@v35
+      - uses: fjall-tech/fjall-deploy-action@v36
         with:
           target: my-app
           environment: staging
@@ -654,7 +654,7 @@ jobs:
     environment: production
     steps:
       - uses: actions/checkout@v4
-      - uses: fjall-tech/fjall-deploy-action@v35
+      - uses: fjall-tech/fjall-deploy-action@v36
         with:
           target: my-app
           environment: production
@@ -670,7 +670,7 @@ A step that names only `environment` needs exactly one connected account on that
 
 Two pins interact, and they move together:
 
-- **The action ref** — `fjall-tech/fjall-deploy-action@v35` is a moving major tag, repointed at the latest 35.x release on each republish; pin an exact tag (`@v35.0.0`) to keep the action itself the same. The CLI it installs still moves within its major, so pin `cli-version` as well.
+- **The action ref** — `fjall-tech/fjall-deploy-action@v36` is a moving major tag, repointed at the latest 36.x release on each republish; pin an exact tag (`@v36.0.0`) to keep the action itself the same. The CLI it installs still moves within its major, so pin `cli-version` as well.
 - **`cli-version`** — the `fjall` CLI the action installs per run; it defaults to the action major's compatible CLI major.
 
 Upgrade majors deliberately. A new action major either defaults to a new CLI major, or changes the action's own contract on the same CLI major, as v30 did: read its entry under [Breaking changes](#breaking-changes) before moving the ref, and when the CLI major changes, move any explicit `cli-version` pin in the same change.
