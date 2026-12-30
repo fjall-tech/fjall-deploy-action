@@ -358,6 +358,8 @@ Leave `mode` out when you set `image-tag`. The roll takes precedence over any `m
 
 ### Database Migrations
 
+**If you've put a whole database back to an earlier time, or undone a migration by hand, stop and email support@fjall.io first.** A full deploy, a code only deploy and an `image-tag` roll can each run a migration again.
+
 **If anything since the app's last successful full deploy to the same account and region adds or edits a database migration, run a full deploy.** That includes an earlier commit whose deploy failed or never ran, because an image holds every commit before it. A full deploy to staging doesn't count for production. A code only deploy or an `image-tag` roll can put the new code live without running the migration.
 
 **An `image-tag` roll can run database migrations, and rolling back runs the older version's.** Newer migrations stay applied, so the older code then runs against the newer database, and some migration tools fail there. What runs depends on `migrations.mode` in your `infrastructure.ts`.
@@ -417,7 +419,7 @@ A deploy that compares refuses before it builds an image in either of these case
 - **A stack differs, or Fjall can't read it.** Run a full deploy.
 - **A service may bring a database migration.** That is a service with a deploy hook, with a container built from the app that another container waits for, or with a task definition Fjall can't read, such as one with a condition in it. Run a full deploy, which runs the migration. Fjall can tell there is no new one, and goes ahead, when it can read the task definitions of the service and its migration, the service connects to 1 relational database, 1 ClickHouse database or 1 of each, each declares `migrations:` with no `versionResolver`, the service doesn't set `schemaGate: false`, and the app's last full deploy ran on `@fjall/components-infrastructure` 43 or later. Any other service like that always needs a full deploy.
 
-It compares with what the last full or infrastructure only deploy recorded, not with the database itself. So after you restore a database to an earlier point, run a full deploy before a code only one.
+It compares with what the last full or infrastructure only deploy recorded, not with the database itself. So if you've put a whole database back to an earlier time, or undone a migration by hand, stop and email support@fjall.io before any deploy or roll.
 
 An app that puts something into its templates that changes on every commit, such as the commit's SHA, always differs. For such an app, build the image first and roll it with `image-tag`, which compares nothing. The roll doesn't stop for a new database migration, so each time, check first that you don't [need a full deploy](#database-migrations).
 
@@ -530,7 +532,12 @@ A plan with changes also gives an `approval-token`. A deploy given that token go
 
 The shared ending holds only where the services run the same image, because a tag's ending comes from its image's digest. Where they run different images, the roll is refused and no service rolls. Roll each service in a step of its own instead, with `service` and its own tag (Deploy Specific Service, below).
 
+**A rollback can also run a database migration again. If you've put a whole database back to an earlier time, or undone a migration by hand, stop and email support@fjall.io first.** Don't run a full deploy either, because it can run a migration again too. [Database Migrations](#database-migrations) says which ones a roll runs.
+
+**Never add this to a workflow that runs on a push,** or each push puts the old image back live. Put it in a workflow of its own that a person starts, with `workflow_dispatch` as its only trigger.
+
 ```yaml
+# Only in a workflow a person starts, never one that runs on a push.
 - uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
@@ -541,8 +548,6 @@ The shared ending holds only where the services run the same image, because a ta
 ```
 
 Find valid tags with `fjall releases my-app` (each release records the image tags it shipped), from the original deploy's output, or from the app's ECR repository. An image-tag rollback re-pins application code only — it does not revert infrastructure changes or roll back database migrations. An image that has never been live may need a new migration, which a roll isn't for, so check first that you don't [need a full deploy](#database-migrations).
-
-From fjall 45, where the app migrates through Fjall's deploy hook, the roll also runs the migration step of the image it rolls to. So if you've put the database back to an earlier point, don't roll by tag. Follow the [restore steps](https://docs.fjall.io/cli/restore) instead.
 
 ### Build-Time Args and Secrets
 
@@ -580,9 +585,10 @@ This deletes the app from AWS and asks nobody first. Never add it to a workflow 
 
 `service` narrows an `image-tag` roll, or a code only deploy, to one service. From fjall 40 it selects the service by its whole name, ignoring case, so `service: worker` rolls `worker`, never `scan-worker`, and a name that matches no service is refused, listing the services there are. Fjall 39 also selects every service whose name ends with the name given, so with it `service: worker` rolls `scan-worker` too. Through fjall 42 a code only deploy is refused on a fresh runner ([Code Only](#code-only)), so there roll an image already built.
 
-Neither is for a new database migration, so check first that you don't [need a full deploy](#database-migrations). A full deploy covers every service.
+Neither is for a new database migration, so check first that you don't [need a full deploy](#database-migrations). A full deploy covers every service. Before you roll to an older image, read the warnings under [Roll Back to a Previous Image](#roll-back-to-a-previous-image).
 
 ```yaml
+# Never leave a fixed tag in a workflow that runs on a push, or each push puts that image back live.
 - uses: fjall-tech/fjall-deploy-action@v36
   with:
     target: my-app
