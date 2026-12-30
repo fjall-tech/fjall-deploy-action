@@ -111,7 +111,7 @@ inputs:
 
 outputs:
   result:
-    description: "Command result: success, plan-pending (exit code 2: the run stopped without failing, with changes pending approval, refused at the approval gate, or cancelled before it completed, which can follow a partial change; approval-token is set only for pending changes), withheld (exit code 4 from v32, a deploy stopped at its destruction consent, which v31 reports as failure), untracked (exit code 5 from fjall 42, a deploy that went ahead but that fjall.io recorded no release for, which still fails the step), not-fully-deployed (exit code 6 from fjall 45, an organisation deploy where nothing failed but that left an account short, which still fails the step), or failure, which a cancelled run that ended on a failure the cancel didn't cause, such as a call AWS refused, also reports, and so does a run whose earlier step failed, such as an input the action refused or a CLI version it couldn't install"
+    description: "Command result: success, plan-pending (exit code 2: the run stopped, which fails the step, with changes pending approval, refused at the approval gate, or cancelled before it completed, which can follow a partial change; approval-token is set only for pending changes), withheld (exit code 4 from v32, a deploy stopped at its destruction consent, which v31 reports as failure), untracked (exit code 5 from fjall 42, a deploy that went ahead but that fjall.io recorded no release for, which still fails the step), not-fully-deployed (exit code 6 from fjall 45, an organisation deploy where nothing failed but that left an account short, which still fails the step), or failure, which a cancelled run that ended on a failure the cancel didn't cause, such as a call AWS refused, also reports, and so does a run whose earlier step failed, such as an input the action refused or a CLI version it couldn't install"
     value: ${{ steps.run.outputs.result || 'failure' }}
   duration:
     description: "Command duration in seconds"
@@ -560,6 +560,8 @@ runs:
         argv_file: ${{ steps.inputs.outputs.argv-file }}
         notice_dir: ${{ steps.inputs.outputs.notice-dir }}
         command: ${{ inputs.command }}
+        plan: ${{ inputs.plan }}
+        require_approval: ${{ inputs.require-approval }}
       run: |
         # The calling step's env hands this step the deploy token, so every
         # process the script starts would hold it. It is taken out of the
@@ -677,7 +679,7 @@ runs:
           echo "approval-token=${token_line#Approval token: }" >> "${GITHUB_OUTPUT}"
         fi
 
-        # Exit 2 = the run stopped without failing: a plan with changes pending
+        # Exit 2 = the run stopped, which fails the step: a plan with changes pending
         # approval, a plan refused at the approval gate, or a run cancelled
         # before it completed, which can stop after applying part of its
         # change. Propagate it so callers can gate. A cancelled run that ended
@@ -686,6 +688,10 @@ runs:
           echo "result=success" >> "${GITHUB_OUTPUT}"
         elif [ "${exit_code}" -eq 2 ]; then
           echo "result=plan-pending" >> "${GITHUB_OUTPUT}"
+          # Only the CLI knows why the run stopped, and its log says so.
+          if [ "${command}" = "deploy" ] && [ -n "${token_line}" ] && [ "${plan}" != "true" ] && [ "${require_approval}" != "true" ]; then
+            echo "::warning title=Deploy stopped at its plan::This step asked to deploy, so stopping at the plan failed it. The log says why it stopped, and shows the plan."
+          fi
           exit 2
         # Exit 5 is DEPLOYED_UNTRACKED_EXIT_CODE: the deploy went ahead, but
         # fjall.io recorded no release for it. It still fails the step.
