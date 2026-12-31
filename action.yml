@@ -7,7 +7,9 @@ branding:
 # GitHub hands an input left out its default, so every input but target
 # has one, and an input given an empty value is refused as one the caller
 # wrote. The inputs with no value of their own default to `-`, which none
-# of them may begin with, and Check inputs reads it as left out.
+# of them may begin with, and Check inputs reads it as left out. Only
+# expect-account defaults to `not-checked`, because a `-` a caller passed by
+# accident would turn its check off.
 inputs:
   command:
     description: "Command to run: deploy, destroy, or build"
@@ -96,6 +98,10 @@ inputs:
     description: "Destroy only. An application takes it from fjall 44.1, and a tier target from fjall 45. Say that the target may already be gone, as in a clean up job. From fjall 45, a destroy that finds no stack fails without it, and still fails with it when a stack is in another Region your organisation uses or one of those Regions couldn't be read"
     required: false
     default: "false"
+  expect-account:
+    description: "Destroy only, from fjall 45.1, and never with a tier target. The 12 digit AWS account number the app has to be in, in quotes. The destroy is refused, before anything is deleted, when the target is in any other account. An empty value or a `-` stops the action before anything is changed, so check that the variable it comes from resolves. Left out, no account is checked, and the log says so"
+    required: false
+    default: "not-checked"
   cli-version:
     description: "Pin the published fjall CLI version, `latest`, or `auto` (derive the engine major from the app's pinned @fjall/components-infrastructure, so the engine never skews across a major from the constructs it synthesises). Default: the plugin's compatible CLI major"
     required: false
@@ -170,6 +176,7 @@ runs:
         INPUT_FORCE: ${{ inputs.force }}
         INPUT_FORCE_UNTRACKED: ${{ inputs.force-untracked }}
         INPUT_IF_EXISTS: ${{ inputs.if-exists }}
+        INPUT_EXPECT_ACCOUNT: ${{ inputs.expect-account }}
         INPUT_CLI_VERSION: ${{ inputs.cli-version }}
         INPUT_WORKING_DIRECTORY: ${{ inputs.working-directory }}
         INPUT_BUILD_RECORD: ${{ inputs.build-record }}
@@ -222,7 +229,7 @@ runs:
         # apart.
         require_value() {
           if [ -z "$2" ]; then
-            refuse "'$1' is empty: give it a value, or leave it out."
+            refuse "'$1' is empty: give it a value, or leave it out.${3:+ $3}"
           fi
         }
         require_value command "${INPUT_COMMAND}"
@@ -237,6 +244,13 @@ runs:
         require_value build-secrets "${INPUT_BUILD_SECRETS}"
         require_value remediate "${INPUT_REMEDIATE}"
         require_value destruction-consent-digest "${INPUT_DESTRUCTION_CONSENT_DIGEST}"
+        # Read as left out, an empty one or a `-` would destroy with no account
+        # checked.
+        CHECK_THE_VARIABLE="Check that the variable it comes from resolves. Nothing was changed."
+        require_value expect-account "${INPUT_EXPECT_ACCOUNT}" "${CHECK_THE_VARIABLE}"
+        if [ "${INPUT_EXPECT_ACCOUNT}" = "-" ]; then
+          refuse "'expect-account' cannot be '-'. ${CHECK_THE_VARIABLE}"
+        fi
         require_value cli-version "${INPUT_CLI_VERSION}"
         require_value working-directory "${INPUT_WORKING_DIRECTORY}"
 
@@ -250,6 +264,9 @@ runs:
             printf -v "${name}" '%s' ""
           fi
         done
+        if [ "${INPUT_EXPECT_ACCOUNT}" = "not-checked" ]; then
+          INPUT_EXPECT_ACCOUNT=""
+        fi
 
         # A Buildkite list item arrives trimmed, and a consent line here is
         # refused by its position if it isn't.
@@ -293,6 +310,7 @@ runs:
         reject_leading_dash image-tag "${INPUT_IMAGE_TAG}"
         reject_leading_dash approval-token "${INPUT_APPROVAL_TOKEN}"
         reject_leading_dash destruction-consent-digest "${INPUT_DESTRUCTION_CONSENT_DIGEST}"
+        reject_leading_dash expect-account "${INPUT_EXPECT_ACCOUNT}"
 
         # Each non-empty line of a newline-separated input goes to the CLI
         # after its flag, in order.
@@ -366,6 +384,7 @@ runs:
           if [ "${INPUT_COMMAND}" = "destroy" ] && [ -n "${INPUT_DESTRUCTION_CONSENT_DIGEST}" ]; then INCOMPATIBLE+=("destruction-consent-digest"); fi
           if [ "${INPUT_FORCE_UNTRACKED}" = "true" ]; then INCOMPATIBLE+=("force-untracked"); fi
           if [ "${INPUT_COMMAND}" = "deploy" ] && [ "${INPUT_IF_EXISTS}" = "true" ]; then INCOMPATIBLE+=("if-exists"); fi
+          if [ -n "${INPUT_EXPECT_ACCOUNT}" ]; then INCOMPATIBLE+=("expect-account"); fi
           if [ "${#INCOMPATIBLE[@]}" -gt 0 ]; then
             echo "Error: these inputs are not valid with tier target '${INPUT_TARGET}': ${INCOMPATIBLE[*]}. Tier deploys accept only force, verbose, remediate, destruction-consent-digest and no-cascade (organisation only), and tier destroys only force, verbose, if-exists and no-cascade." >&2
             exit 1
@@ -460,6 +479,12 @@ runs:
 
           if [ "${INPUT_IF_EXISTS}" = "true" ]; then
             ARGS+=(--if-exists)
+          fi
+
+          if [ -n "${INPUT_EXPECT_ACCOUNT}" ]; then
+            ARGS+=(--expect-account "${INPUT_EXPECT_ACCOUNT}")
+          elif [ "${INPUT_COMMAND}" = "destroy" ]; then
+            echo "No AWS account was checked, because expect-account isn't set."
           fi
 
           if [ "${INPUT_VERBOSE}" = "true" ]; then
